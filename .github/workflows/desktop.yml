@@ -1,0 +1,53 @@
+name: Desktop validation
+on:
+  push:
+    branches: [release-vms]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libx11-dev libcairo2-dev xvfb xdotool imagemagick
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o compiler.tar.gz
+          echo '0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  compiler.tar.gz' | sha256sum -c
+          mkdir compiler
+          tar xzf compiler.tar.gz -C compiler
+          export PATH="$(dirname "$(find "$PWD/compiler" -type f -name blood | head -1)"):$PATH"
+          sh build.sh
+          cd dist/blood
+          tar czf Ticker-Scope-Linux-x64.tar.gz TickerBlood
+          xvfb-run -a bash ../../.github/linux.sh
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - if: runner.os == 'Windows'
+        run: |
+          curl.exe -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip -o compiler.zip
+          if ((Get-FileHash compiler.zip).Hash -ne '5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914') { throw 'checksum mismatch' }
+          Expand-Archive compiler.zip compiler
+          $env:PATH = (Get-ChildItem compiler -Filter blood.exe -Recurse | Select-Object -First 1).DirectoryName + ';' + $env:PATH
+          ./build.ps1
+          cd dist/blood
+          Compress-Archive TickerBlood.exe Ticker-Scope-Windows-x64.zip
+          ../../.github/windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ runner.os }}
+          path: |
+            dist/blood/*.png
+            dist/blood/*.zip
+            dist/blood/*.gz
+            dist/blood/*.log
