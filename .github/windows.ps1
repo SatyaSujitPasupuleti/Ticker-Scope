@@ -4,6 +4,7 @@ using System;
 using System.Runtime.InteropServices;
 public class UI {
  [DllImport("user32.dll")] public static extern IntPtr FindWindow(string cls,string title);
+ [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w,IntPtr after,int x,int y,int width,int height,uint flags);
  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr w);
  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr w,IntPtr dc);
  [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr target,int x,int y,int width,int height,IntPtr source,int sx,int sy,int rop);
@@ -16,7 +17,11 @@ Start-Sleep 12
 Get-Content run.log,err.log
 $w=[UI]::FindWindow($null,'Ticker Scope')
 if (!$w -or $p.HasExited) { throw "Missing window, exit $($p.ExitCode)" }
+[UI]::SetWindowPos($w,[IntPtr](-1),0,0,0,0,0x43)
+[UI]::PostMessage($w,15,0,0)
+Start-Sleep 2
 foreach ($name in 'line','candles') {
+  Get-Content run.log
   $b=[Drawing.Bitmap]::new(1040,680)
   $g=[Drawing.Graphics]::FromImage($b)
   $dc=$g.GetHdc()

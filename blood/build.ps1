@@ -22,6 +22,9 @@ try {
     if ($LASTEXITCODE) { throw 'Blood tests failed' }
     blood build --frozen -o "$out/TickerBlood.exe"
     if ($LASTEXITCODE) { throw 'Windows build failed' }
+    # Retain the compiler's entry point while launching without a console.
+    editbin /SUBSYSTEM:WINDOWS "$out/TickerBlood.exe"
+    if ($LASTEXITCODE) { throw 'Could not set Windows GUI subsystem' }
 } finally {
     Pop-Location
     $env:BLOOD_DB = $oldDb
