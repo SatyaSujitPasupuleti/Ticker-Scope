@@ -1,0 +1,217 @@
+namespace scope
+
+// 64-bit Win32. Use the system STATIC window class with SS_NOTIFY so
+// pointer messages go to the client area. Paint each completed frame offscreen.
+struct Desktop { win:u64, token:u64, signal:u64 }
+@repr(C)
+struct Startup { version:u32,pad:u32,hook:u64,no_thread:i32,no_codecs:i32 }
+@repr(C)
+struct Message { window:u64,kind:u32,pad:u32,key:u64,data:i64,time:u32,x:i32,y:i32,reserved:u32 }
+@repr(C)
+struct Client { left:i32,top:i32,right:i32,bottom:i32 }
+@repr(C)
+struct Area { x:f32,y:f32,w:f32,h:f32 }
+
+// Wait on an auto-reset event alongside input. The handle remains live
+// through worker shutdown even if the user has already closed the HWND.
+struct RefreshActivity {}
+fn begin_refresh() -> RefreshActivity {RefreshActivity{}}
+fn end_refresh(a:RefreshActivity) {}
+struct WakeTarget { handle:u64 }
+shareable extern service Wake {
+    fn signal(handle:u64) -> i32 = "SetEvent"
+}
+fn wake_target(d:Desktop) -> WakeTarget {WakeTarget{handle:d.signal}}
+fn notify_ui(w:WakeTarget) needs {Wake} {let _=Wake.signal(w.handle)}
+extern service Host {
+    fn event(attrs:u64,manual:i32,initial:i32,name:u64) -> u64 = "CreateEventW"
+    fn close_event(h:u64) -> i32 = "CloseHandle"
+    fn startup(mut token:u64,config:Startup,out:u64) -> i32 = "GdiplusStartup"
+    fn shutdown(token:u64) = "GdiplusShutdown"
+    fn dpi() -> i32 = "SetProcessDPIAware"
+    fn create(ex:u32,@ptr name:[u16],@ptr title:[u16],style:u32,x:i32,y:i32,w:i32,h:i32,parent:u64,menu:u64,inst:u64,arg:u64) -> u64 = "CreateWindowExW"
+    fn adjust(mut r:Client,style:u32,menu:i32) -> i32 = "AdjustWindowRect"
+    fn size(w:u64,mut r:Client) -> i32 = "GetClientRect"
+    fn valid(w:u64) -> i32 = "IsWindow"
+    fn close(w:u64) -> i32 = "DestroyWindow"
+    fn wait(count:u32,@ptr list:[u64],timeout:u32,mask:u32,flags:u32) -> u32 = "MsgWaitForMultipleObjectsEx"
+    fn peek(mut m:Message,w:u64,start:u32,end:u32,flags:u32) -> i32 = "PeekMessageW"
+    fn translate(m:Message) -> i32 = "TranslateMessage"
+    fn dispatch(m:Message) -> i64 = "DispatchMessageW"
+    fn capture(w:u64) -> u64 = "SetCapture"
+    fn release() -> i32 = "ReleaseCapture"
+    fn validate(w:u64,r:u64) -> i32 = "ValidateRect"
+    fn dc(w:u64) -> u64 = "GetDC"
+    fn release_dc(w:u64,dc:u64) -> i32 = "ReleaseDC"
+    fn compatible(dc:u64) -> u64 = "CreateCompatibleDC"
+    fn bitmap(dc:u64,w:i32,h:i32) -> u64 = "CreateCompatibleBitmap"
+    fn select(dc:u64,obj:u64) -> u64 = "SelectObject"
+    fn blit(dc:u64,x:i32,y:i32,w:i32,h:i32,src:u64,u:i32,v:i32,mode:u32) -> i32 = "BitBlt"
+    fn drop_dc(dc:u64) -> i32 = "DeleteDC"
+    fn drop_object(obj:u64) -> i32 = "DeleteObject"
+    fn graphics(dc:u64,mut g:u64) -> i32 = "GdipCreateFromHDC"
+    fn smooth(g:u64,mode:i32) -> i32 = "GdipSetSmoothingMode"
+    fn clear(g:u64,color:u32) -> i32 = "GdipGraphicsClear"
+    fn destroy(g:u64) -> i32 = "GdipDeleteGraphics"
+    fn solid(c:u32,mut brush:u64) -> i32 = "GdipCreateSolidFill"
+    fn gradient(area:Area,a:u32,b:u32,dir:i32,wrap:i32,mut brush:u64) -> i32 = "GdipCreateLineBrushFromRect"
+    fn drop_brush(b:u64) -> i32 = "GdipDeleteBrush"
+    fn rect(g:u64,b:u64,x:f32,y:f32,w:f32,h:f32) -> i32 = "GdipFillRectangle"
+    fn path(mode:i32,mut p:u64) -> i32 = "GdipCreatePath"
+    fn arc(p:u64,x:f32,y:f32,w:f32,h:f32,start:f32,sweep:f32) -> i32 = "GdipAddPathArc"
+    fn fill(g:u64,b:u64,p:u64) -> i32 = "GdipFillPath"
+    fn drop_path(p:u64) -> i32 = "GdipDeletePath"
+    fn pen(color:u32,width:f32,unit:i32,mut pen:u64) -> i32 = "GdipCreatePen1"
+    fn line(g:u64,pen:u64,x:f32,y:f32,u:f32,v:f32) -> i32 = "GdipDrawLine"
+    fn drop_pen(p:u64) -> i32 = "GdipDeletePen"
+    fn family(@ptr name:[u16],collection:u64,mut family:u64) -> i32 = "GdipCreateFontFamilyFromName"
+    fn drop_family(f:u64) -> i32 = "GdipDeleteFontFamily"
+    fn font(family:u64,size:f32,style:i32,unit:i32,mut f:u64) -> i32 = "GdipCreateFont"
+    fn drop_font(f:u64) -> i32 = "GdipDeleteFont"
+    fn format(flags:i32,lang:u16,mut fmt:u64) -> i32 = "GdipCreateStringFormat"
+    fn align(fmt:u64,mode:i32) -> i32 = "GdipSetStringFormatAlign"
+    fn middle(fmt:u64,mode:i32) -> i32 = "GdipSetStringFormatLineAlign"
+    fn drop_format(fmt:u64) -> i32 = "GdipDeleteStringFormat"
+    fn text(g:u64,@ptr chars:[u16],count:i32,f:u64,rect:Area,fmt:u64,b:u64) -> i32 = "GdipDrawString"
+}
+fn open_desktop() -> Desktop needs {Host,std.sys.Process,std.sys.Stdio} {
+    let _=Host.dpi()
+    let token=0u64
+    let cfg=Startup{version:1,pad:0,hook:0,no_thread:0,no_codecs:0}
+    if Host.startup(mut token,cfg,0)!=0 {std.sys.Process.exit(1)}
+    let name=std.sys.utf8_to_utf16_nul("STATIC")
+    let title=std.sys.utf8_to_utf16_nul("Ticker Scope")
+    let r=Client{left:0,top:0,right:1040,bottom:680}
+    let style=0x10cf0100u32
+    let _=Host.adjust(mut r,style,0)
+    let win=Host.create(0,name.view_of(),title.view_of(),style,24,60,r.right-r.left,r.bottom-r.top,0,0,0,0)
+    if win==0 {
+        Host.shutdown(token)
+        let _=std.sys.Stdio.write_out("Could not create the Win32 window.\n") ?? ()
+        std.sys.Process.exit(1)
+    }
+    let signal=Host.event(0,0,0,0)
+    if signal==0 {
+        let _=Host.close(win)
+        Host.shutdown(token)
+        let _=std.sys.Stdio.write_out("Could not create the quote notification event.\n") ?? ()
+        std.sys.Process.exit(1)
+    }
+    Desktop{win:win,token:token,signal:signal}
+}
+fn shutdown(d:Desktop) needs {Host} {
+    if Host.valid(d.win)!=0 {let _=Host.close(d.win)}
+    let _=Host.close_event(d.signal)
+    Host.shutdown(d.token)
+}
+fn client(w:u64) -> Client needs {Host} {
+    let r=Client{left:0,top:0,right:0,bottom:0}
+    let _=Host.size(w,mut r)
+    r
+}
+fn signed_word(v:i64) -> i32 {
+    let n=(v&65535).to_i32()
+    if n>=32768 {n-65536} else {n}
+}
+fn poll(d:Desktop,wait:u64,mut s:State,now:u64) -> bool needs {Host} {
+    let handles:Vec<u64> = [d.signal]
+    let _=Host.wait(1,handles.view_of(),min_n(wait,1800000).to_u32(),0x04ff,4)
+    let m=Message{window:0,kind:0,pad:0,key:0,data:0,time:0,x:0,y:0,reserved:0}
+    for i in 0..128 {
+        if Host.peek(mut m,0,0,0,1)==0 {break}
+        let t=m.kind
+        if t==18 || t==16 {return false}
+        if t==15 && m.window==d.win {
+            let _=Host.validate(d.win,0)
+            s.dirty=true
+        } else if t>=512 && t<=514 {
+            if t==513 {let _=Host.capture(d.win)}
+            if t==514 {let _=Host.release()}
+            input(mut s,Event{kind:t-509,a:signed_word(m.data)*16,b:signed_word(m.data>>16)*16},now)
+        } else if t==522 {
+            input(mut s,Event{kind:6,a:0,b:signed_word((m.key>>16).to_i64())},now)
+        } else if t==258 {
+            input(mut s,Event{kind:7,a:m.key.to_i32(),b:0},now)
+        } else {
+            let _=Host.translate(m)
+            let _=Host.dispatch(m)
+        }
+    }
+    if Host.valid(d.win)==0 {return false}
+    let r=client(d.win)
+    if r.right>0 && r.bottom>0 && (s.w!=r.right.to_f32() || s.h!=r.bottom.to_f32()) {
+        input(mut s,Event{kind:2,a:r.right*16,b:r.bottom*16},now)
+    }
+    true
+}
+fn argb(c:u32,a:f32) -> u32 { c | ((a*255.0+0.5).to_u32()<<24) }
+fn area(b:Bounds) -> Area { Area{x:b.x,y:b.y,w:b.w,h:b.h} }
+struct RenderCache {}
+fn present(move p:Face,d:Desktop,mut cache:RenderCache) needs {Host} {
+    let r=client(d.win)
+    if r.right<=0 || r.bottom<=0 {return}
+    let dc=Host.dc(d.win)
+    let back=Host.compatible(dc)
+    let bitmap=Host.bitmap(dc,r.right,r.bottom)
+    let old=Host.select(back,bitmap)
+    let g=0u64
+    let _=Host.graphics(back,mut g)
+    let _=Host.clear(g,0xff132c3a)
+    let _=Host.smooth(g,4)
+    for t in p.quads {
+        let b=0u64
+        let a=area(t.area)
+        if t.gradient {
+            let _=Host.gradient(a,argb(t.color,1.0),argb(t.end,1.0),1,0,mut b)
+        } else {let _=Host.solid(argb(t.color,t.alpha),mut b)}
+        let k=std.f32.min(t.radius*2.0,std.f32.min(a.w,a.h))
+        if k>0.0 {
+            let path=0u64
+            let _=Host.path(0,mut path)
+            let _=Host.arc(path,a.x,a.y,k,k,180.0,90.0)
+            let _=Host.arc(path,a.x+a.w-k,a.y,k,k,270.0,90.0)
+            let _=Host.arc(path,a.x+a.w-k,a.y+a.h-k,k,k,0.0,90.0)
+            let _=Host.arc(path,a.x,a.y+a.h-k,k,k,90.0,90.0)
+            let _=Host.fill(g,b,path)
+            let _=Host.drop_path(path)
+        } else {let _=Host.rect(g,b,a.x,a.y,a.w,a.h)}
+        let _=Host.drop_brush(b)
+    }
+    for l in p.lines {
+        let pen=0u64
+        let _=Host.pen(argb(l.color,l.alpha),2.0*l.radius,2,mut pen)
+        let _=Host.line(g,pen,l.x,l.y,l.u,l.v)
+        let _=Host.drop_pen(pen)
+    }
+    let sans=0u64
+    let mono=0u64
+    let fmt=0u64
+    let ui_name=std.sys.utf8_to_utf16_nul("Segoe UI")
+    let mono_name=std.sys.utf8_to_utf16_nul("Consolas")
+    let _=Host.family(ui_name.view_of(),0,mut sans)
+    let _=Host.family(mono_name.view_of(),0,mut mono)
+    let _=Host.format(4096,0,mut fmt)
+    let _=Host.middle(fmt,1)
+    for l in p.runs {
+        let offset=l.offset.to_u64()
+        let text=std.text.from_utf8_lossy(p.text.view_range(offset,offset+l.length.to_u64()))
+        let chars=std.sys.utf8_to_utf16_nul(text)
+        let font=0u64
+        let brush=0u64
+        let _=Host.align(fmt,l.align.to_i32())
+        let _=Host.font(if l.font==4 && mono!=0 {mono} else {sans},l.size,if l.font==3 {1} else {0},2,mut font)
+        let _=Host.solid(argb(l.color,1.0),mut brush)
+        let _=Host.text(g,chars.view_of(),-1,font,area(l.area),fmt,brush)
+        let _=Host.drop_font(font)
+        let _=Host.drop_brush(brush)
+    }
+    let _=Host.drop_family(sans)
+    if mono!=0 {let _=Host.drop_family(mono)}
+    let _=Host.drop_format(fmt)
+    let _=Host.destroy(g)
+    let _=Host.blit(dc,0,0,r.right,r.bottom,back,0,0,0xcc0020)
+    let _=Host.select(back,old)
+    let _=Host.drop_object(bitmap)
+    let _=Host.drop_dc(back)
+    let _=Host.release_dc(d.win,dc)
+}

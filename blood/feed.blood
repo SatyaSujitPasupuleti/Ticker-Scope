@@ -1,0 +1,197 @@
+namespace scope
+
+@derive(Copy)
+struct Bar { t: u64, o: f64, h: f64, l: f64, c: f64 }
+
+struct Quote {
+    sym: str = ""
+    title: str = ""
+    short: str = ""
+    currency: str = "USD"
+    price: f64 = 0.0
+    prev: f64 = 0.0
+    low: f64 = 0.0
+    high: f64 = 0.0
+    year_low: f64 = 0.0
+    year_high: f64 = 0.0
+    pre: u64 = 0
+    open: u64 = 0
+    close: u64 = 0
+    end: u64 = 0
+    stamp: u64 = 0
+    fetched: u64 = 0
+    full_at: u64 = 0
+    partial: bool = false
+    extended: bool = false
+    us: bool = true
+    stale: bool = false
+    bars: Vec<Bar> = []
+}
+
+fn clock_s() -> u64 needs { std.sys.Clock } { std.time.wall_ns().to_u64() / 1_000_000_000 }
+
+fn label(i: u64) -> str {
+    match i { 0 => "1D", 1 => "5D", 2 => "1M", 3 => "3M", 4 => "6M", 5 => "YTD", 6 => "1Y", 7 => "2Y", 8 => "5Y", 9 => "10Y", _ => "MAX" }
+}
+
+fn address(sym: str, i: u64) -> str {
+    let range = match i { 0 => "1d", 1 => "5d", 2 => "1mo", 3 => "3mo", 4 => "6mo", 5 => "ytd", 6 => "1y", 7 => "2y", 8 => "5y", 9 => "10y", _ => "max" }
+    let step = match i { 0 => "1m&includePrePost=true", 1 => "5m", 8 => "1wk", 9 => "1wk", 10 => "1mo", _ => "1d" }
+    "https://query1.finance.yahoo.com/v8/finance/chart/$sym?range=$range&interval=$step"
+}
+
+fn parse_quote(sym: str, bytes: [u8], now: u64) -> Quote fails { std.json.Bad } {
+    let r = std.json.Cursor.new(bytes).field("chart")?.field("result")?.index(0)?
+    let m = r.field("meta")?
+    let day = m.field("currentTradingPeriod")?
+    let reg = day.field("regular")?
+    let q = Quote {
+        sym: sym.clone()
+        title: m.str_or("longName",m.str_or("shortName",sym)?)?
+        short: m.str_or("shortName",sym)?
+        currency: m.str_or("currency","USD")?
+        price: m.field("regularMarketPrice")?.as_f64()?
+        prev: m.f64_or("previousClose",m.f64_or("chartPreviousClose",0.0)?)?
+        low: m.f64_or("regularMarketDayLow",0.0)?
+        high: m.f64_or("regularMarketDayHigh",0.0)?
+        year_low: m.f64_or("fiftyTwoWeekLow",0.0)?
+        year_high: m.f64_or("fiftyTwoWeekHigh",0.0)?
+        open: reg.field("start")?.as_u64()?
+        close: reg.field("end")?.as_u64()?
+        stamp: m.u64_or("regularMarketTime",0)?
+        fetched: now
+        full_at: now
+        extended: m.bool_or("hasPrePostMarketData",false)?
+        us: m.str_or("exchangeTimezoneName","")? == "America/New_York" && (m.str_or("instrumentType","")? == "EQUITY" || m.str_or("instrumentType","")? == "ETF")
+    }
+    q.pre = day.field("pre")?.u64_or("start",q.open)?
+    q.end = day.field("post")?.u64_or("end",q.close)?
+    let ts = r.field("timestamp")?
+    let fields = r.field("indicators")?.field("quote")?.index(0)?
+    let os = fields.field("open")?
+    let hs = fields.field("high")?
+    let ls = fields.field("low")?
+    let cs = fields.field("close")?
+    while ts.next_elem()? is .Some(t) {
+        let o = os.next_elem()?
+        let h = hs.next_elem()?
+        let l = ls.next_elem()?
+        let c = cs.next_elem()?
+        if c is .Some(v) {
+            let price = v.as_f64() ?? continue
+            let op = if o is .Some(a) { a.as_f64() ?? price } else { price }
+            let hi = if h is .Some(a) { a.as_f64() ?? price } else { price }
+            let lo = if l is .Some(a) { a.as_f64() ?? price } else { price }
+            q.bars.push(Bar { t:t.as_u64()?, o:op, h:hi, l:lo, c:price })
+        }
+    }
+    q
+}
+
+// The worker only needs a timestamp and session identity for each symbol.
+// Full chart buffers stay on the UI thread, protected by the job serial.
+struct Tail {
+    first:u64=0, last:u64=0, pre:u64=0, open:u64=0, close:u64=0, end:u64=0
+}
+fn tail_for(q:Quote,now:u64) -> Tail {
+    if !q.us || q.open==0 || q.stale || q.bars.len()<2 || now<q.fetched ||
+       now-q.fetched>=300 || now<q.full_at || now-q.full_at>=900 ||
+       session(q,now)!=session(q,q.fetched) || date_id(eastern(now))!=date_id(eastern(q.fetched)) {return Tail{}}
+    let last=q.bars[q.bars.len()-1].t
+    if last>now || now-last>=57600 {return Tail{}}
+    let limit=sub(last/60*60,600)
+    let i=q.bars.len()-1
+    while i>0 && q.bars[i].t>limit {i-=1}
+    let first=q.bars[i].t
+    if i==0 || first%60!=0 || first>=last {return Tail{}}
+    Tail{first:first,last:last,pre:q.pre,open:q.open,close:q.close,end:q.end}
+}
+fn matches(t:Tail,q:Quote) -> bool {
+    if t.first==0 || q.bars.len()==0 || q.bars[0].t!=t.first ||
+       q.bars[q.bars.len()-1].t<t.last || t.pre!=q.pre || t.open!=q.open ||
+       t.close!=q.close || t.end!=q.end {return false}
+    for i in 1..q.bars.len() {if q.bars[i].t<=q.bars[i-1].t {return false}}
+    true
+}
+fn join_tail(old:Quote,mut q:Quote) {
+    let merged:Vec<Bar> = []
+    for b in old.bars {
+        if b.t>=q.bars[0].t {break}
+        merged.push(b)
+    }
+    for b in q.bars {merged.push(b)}
+    q.bars=move merged
+    q.full_at=old.full_at
+    // chartPreviousClose in a time-window response may refer to its start.
+    q.prev=old.prev
+    q.partial=false
+}
+
+struct Job { symbols:Vec<str>, tails:Vec<Tail>, selected:str, range:u64, serial:u64 }
+struct Batch { ready_ms:u64=0,dials:u64=0,reuses:u64=0, quotes:Vec<Quote> = [], serial:u64, range:u64, selected:str }
+fn request_for(url:str) -> http.ClientRequest {
+    let request=http.ClientRequest.get(url).with_timeout(http.ClientTimeout{total_ms:8_000}).with_max_response_bytes(12582912)
+    request.with_header("User-Agent","Mozilla/5.0") ?? http.ClientRequest.get(url)
+}
+fn concurrency(tails:Vec<Tail>,range:u64) -> u64 {
+    // Short overlapping windows can share TLS connections. Keep larger
+    // full-day and historical requests concurrent to avoid blocking the UI.
+    if range>0 {return 8}
+    for t in tails {if t.first==0 {return 8}}
+    min_n(8,max_n(2,(tails.len()+3)/4))
+}
+fn download(job:Job) -> Batch needs {http.Client,std.sys.Clock} {
+    let requests:Vec<http.ClientRequest> = []
+    let until=clock_s()+60
+    for i in 0..job.symbols.len() {
+        let from=job.tails[i].first
+        let sym=job.symbols[i]
+        let url=if from==0 {address(sym,0)} else {
+            "https://query1.finance.yahoo.com/v8/finance/chart/$sym?period1=$from&period2=$until&interval=1m&includePrePost=true"
+        }
+        requests.push(request_for(url))
+    }
+    if job.range>0 {requests.push(request_for(address(job.selected,job.range)))}
+    let batch=Batch{serial:job.serial,selected:job.selected.clone(),range:job.range}
+    let retry=http.RetryConfig.backoff(http.BackoffOptions{attempts:2,base_ms:200,deadline_ms:.Some(20000)})
+    let responses=provide {http.Client.Retry(move retry)} {
+        http.Client.execute_all(requests.view_of(),concurrency(job.tails,job.range))
+    }
+    let fallback:Vec<http.ClientRequest> = []
+    let indices:Vec<u64> = []
+    let ix=0u64
+    for response in move responses {
+        let i=ix
+        ix+=1
+        let sym=if i<job.symbols.len() {job.symbols[i].clone()} else {job.selected.clone()}
+        if response is .Ok(resp) {
+            let partial=i<job.tails.len() && job.tails[i].first>0
+            if resp.status==200 && (try parse_quote(sym,resp.bytes(),clock_s())).ok() is .Some(q) {
+                if !partial || matches(job.tails[i],q) {
+                    q.partial=partial
+                    batch.quotes.push(move q)
+                    continue
+                }
+            }
+            // Never amplify a rate limit or a failed transport.
+            if partial && (resp.status==200 || resp.status==400 || resp.status==422) {
+                indices.push(i)
+                fallback.push(request_for(address(sym,0)))
+            }
+        }
+        batch.quotes.push(Quote{sym:sym.clone(),stale:true})
+    }
+    if fallback.len()>0 {
+        let full=http.Client.execute_all(fallback.view_of(),8)
+        let j=0u64
+        for response in move full {
+            let index=indices[j]
+            j+=1
+            if response is .Ok(resp) && resp.status==200 &&
+               (try parse_quote(job.symbols[index],resp.bytes(),clock_s())).ok() is .Some(q) {
+                batch.quotes[index]=move q
+            }
+        }
+    }
+    batch
+}

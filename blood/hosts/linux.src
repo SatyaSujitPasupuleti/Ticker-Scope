@@ -1,0 +1,197 @@
+namespace scope
+
+// LP64 Xlib and Cairo. The connection descriptor lets the UI sleep until
+// the next event or quote deadline without a separate polling thread.
+struct Desktop { display:u64, win:u64, visual:u64, wm_delete:u64, fd:i32, signal:i32=-1 }
+@repr(C)
+struct WaitFd { fd:i32, events:i16, ready:i16 }
+@repr(C)
+struct Metrics { x:f64,y:f64,w:f64,h:f64,dx:f64,dy:f64 }
+// An eventfd counter retains completions even when the worker finishes
+// before poll starts. Xlib itself stays confined to the window thread.
+struct RefreshActivity {}
+fn begin_refresh() -> RefreshActivity {RefreshActivity{}}
+fn end_refresh(a:RefreshActivity) {}
+struct WakeTarget { fd:i32 }
+shareable extern service Wake {
+    fn signal(fd:i32,n:u64) -> i32 = "eventfd_write"
+}
+fn wake_target(d:Desktop) -> WakeTarget {WakeTarget{fd:d.signal}}
+fn notify_ui(w:WakeTarget) needs {Wake} {let _=Wake.signal(w.fd,1)}
+extern service Host {
+    fn counter(init:u32,flags:i32) -> i32 = "eventfd"
+    fn consume(fd:i32,mut n:u64) -> i32 = "eventfd_read"
+    fn close_fd(fd:i32) -> i32 = "close"
+    fn connect(name:u64) -> u64 = "XOpenDisplay"
+    fn screen(d:u64) -> i32 = "XDefaultScreen"
+    fn root(d:u64) -> u64 = "XDefaultRootWindow"
+    fn visual(d:u64,i:i32) -> u64 = "XDefaultVisual"
+    fn fd(d:u64) -> i32 = "XConnectionNumber"
+    fn create(d:u64,parent:u64,x:i32,y:i32,w:u32,h:u32,border:u32,edge:u64,bg:u64) -> u64 = "XCreateSimpleWindow"
+    fn title(d:u64,w:u64,name:std.ffi.CStr) -> i32 = "XStoreName"
+    fn select(d:u64,w:u64,mask:i64) -> i32 = "XSelectInput"
+    fn atom(d:u64,key:std.ffi.CStr,exists:i32) -> u64 = "XInternAtom"
+    fn protocols(d:u64,w:u64,@ptr ids:[u64],n:i32) -> i32 = "XSetWMProtocols"
+    fn show(d:u64,w:u64) -> i32 = "XMapWindow"
+    fn flush(d:u64) -> i32 = "XFlush"
+    fn pending(d:u64) -> i32 = "XPending"
+    fn next(d:u64,@ptr mut e:[i32]) -> i32 = "XNextEvent"
+    fn key(@ptr e:[i32],shift:i32) -> u64 = "XLookupKeysym"
+    fn close(d:u64) -> i32 = "XCloseDisplay"
+    fn wait(@ptr mut f:[WaitFd],n:u64,ms:i32) -> i32 = "poll"
+    fn surface(d:u64,w:u64,v:u64,width:i32,height:i32) -> u64 = "cairo_xlib_surface_create"
+    fn context(surface:u64) -> u64 = "cairo_create"
+    fn group(c:u64) = "cairo_push_group"
+    fn finish(c:u64) = "cairo_pop_group_to_source"
+    fn paint(c:u64) = "cairo_paint"
+    fn destroy(c:u64) = "cairo_destroy"
+    fn free_surface(surface:u64) = "cairo_surface_destroy"
+    fn rgba(c:u64,r:f64,g:f64,b:f64,a:f64) = "cairo_set_source_rgba"
+    fn pattern(x:f64,y:f64,u:f64,v:f64) -> u64 = "cairo_pattern_create_linear"
+    fn stop(g:u64,pos:f64,r:f64,b:f64,a:f64) = "cairo_pattern_add_color_stop_rgb"
+    fn source(c:u64,g:u64) = "cairo_set_source"
+    fn drop_pattern(g:u64) = "cairo_pattern_destroy"
+    fn rect(c:u64,x:f64,y:f64,w:f64,h:f64) = "cairo_rectangle"
+    fn arc(c:u64,x:f64,y:f64,r:f64,a:f64,b:f64) = "cairo_arc"
+    fn fill(c:u64) = "cairo_fill"
+    fn start(c:u64,x:f64,y:f64) = "cairo_move_to"
+    fn end_at(c:u64,x:f64,y:f64) = "cairo_line_to"
+    fn width(c:u64,w:f64) = "cairo_set_line_width"
+    fn cap(c:u64,cap:i32) = "cairo_set_line_cap"
+    fn stroke(c:u64) = "cairo_stroke"
+    fn font(c:u64,name:std.ffi.CStr,slant:i32,bold:i32) = "cairo_select_font_face"
+    fn size(c:u64,s:f64) = "cairo_set_font_size"
+    fn measure(c:u64,@ptr text:[u8],mut m:Metrics) = "cairo_text_extents"
+    fn text(c:u64,@ptr text:[u8]) = "cairo_show_text"
+    fn save(c:u64) = "cairo_save"
+    fn clip(c:u64) = "cairo_clip"
+    fn restore(c:u64) = "cairo_restore"
+}
+fn open_desktop() -> Desktop needs {Host,std.sys.Process,std.sys.Stdio} {
+    let d=Host.connect(0)
+    if d==0 {let _=std.sys.Stdio.write_out("Ticker requires X11 or XWayland.\n") ?? ();std.sys.Process.exit(1);return Desktop{display:0,win:0,visual:0,wm_delete:0,fd:-1}}
+    // EFD_NONBLOCK | EFD_CLOEXEC on x86_64 and aarch64.
+    let signal=Host.counter(0,0x80800)
+    if signal<0 {
+        let _=Host.close(d)
+        let _=std.sys.Stdio.write_out("Could not create the quote notification descriptor.\n") ?? ()
+        std.sys.Process.exit(1)
+    }
+    let w=Host.create(d,Host.root(d),24,90,1040,680,0,0,0)
+    let _=Host.title(d,w,c"Ticker Scope")
+    let _=Host.select(d,w,1+4+8+64+32768+131072)
+    let atom=Host.atom(d,c"WM_DELETE_WINDOW",0)
+    let ids:Vec<u64> = [atom]
+    let _=Host.protocols(d,w,ids.view_of(),1)
+    let _=Host.show(d,w)
+    let _=Host.flush(d)
+    Desktop{display:d,win:w,visual:Host.visual(d,Host.screen(d)),wm_delete:atom,fd:Host.fd(d),signal:signal}
+}
+fn shutdown(d:Desktop) needs {Host} {
+    if d.signal>=0 {let _=Host.close_fd(d.signal)}
+    if d.display!=0 {let _=Host.close(d.display)}
+}
+fn poll(d:Desktop,wait:u64,mut s:State,now:u64) -> bool needs {Host} {
+    if Host.pending(d.display)==0 {
+        let f:Vec<WaitFd> = [WaitFd{fd:d.fd,events:1,ready:0},WaitFd{fd:d.signal,events:1,ready:0}]
+        let both=f.view_of_mut()
+        if Host.wait(mut both,2,min_n(wait,1800000).to_i32())<=0 {return true}
+        if (both[1].ready&1)!=0 {
+            let count=0u64
+            let _=Host.consume(d.signal,mut count)
+            if both[0].ready==0 {return true}
+        }
+    }
+    // XEvent occupies 24 longs on the supported 64-bit targets.
+    let data=std.buf.filled<i32>(48,0)
+    for i in 0..128 {
+        if Host.pending(d.display)==0 {break}
+        let e=std.buf.slice_mut(mut data,0,48)
+        let _=Host.next(d.display,mut e)
+        let kind=e[0]
+        if kind==17 || (kind==33 && e[14].to_u64()==d.wm_delete) {return false}
+        if kind==12 {s.dirty=true}
+        if kind==22 {input(mut s,Event{kind:2,a:e[12]*16,b:e[13]*16},now)}
+        if kind==2 {
+            let k=Host.key(e,e[20]&1)
+            let code=match k {65293=>13,65288=>8,65307=>27,_=>if k<128 {k.to_i32()} else {0}}
+            input(mut s,Event{kind:7,a:code,b:0},now)
+        }
+        if kind>=4 && kind<=6 {
+            let wheel=kind!=6 && (e[21]==4 || e[21]==5)
+            if wheel && kind==5 {continue}
+            let action=if kind==6 || wheel {3u32} else if kind==4 {4u32} else {5u32}
+            input(mut s,Event{kind:action,a:e[16]*16,b:e[17]*16},now)
+            if wheel {input(mut s,Event{kind:6,a:0,b:if e[21]==4 {1} else {-1}},now)}
+        }
+    }
+    true
+}
+fn component(c:u32,n:u32) -> f64 { ((c>>n)&255).to_f64()/255.0 }
+fn solid(c:u64,col:u32,a:f32) needs {Host} {
+    Host.rgba(c,component(col,16),component(col,8),component(col,0),a.to_f64())
+}
+fn stop(g:u64,col:u32,pos:f64) needs {Host} {
+    Host.stop(g,pos,component(col,16),component(col,8),component(col,0))
+}
+struct RenderCache {}
+fn present(move p:Face,d:Desktop,mut cache:RenderCache) needs {Host} {
+    let surface=Host.surface(d.display,d.win,d.visual,(2.0*p.left+1040.0*p.scale+0.5).to_i32(),(2.0*p.top+680.0*p.scale+0.5).to_i32())
+    let c=Host.context(surface)
+    Host.group(c)
+    for t in p.quads {
+        let x=t.area.x.to_f64()
+        let y=t.area.y.to_f64()
+        let w=t.area.w.to_f64()
+        let h=t.area.h.to_f64()
+        let r=std.f64.min(t.radius.to_f64(),std.f64.min(w,h)*0.5)
+        if r>0.0 {
+            let a=1.5707963267948966
+            Host.arc(c,x+w-r,y+r,r,-a,0.0)
+            Host.arc(c,x+w-r,y+h-r,r,0.0,a)
+            Host.arc(c,x+r,y+h-r,r,a,2.0*a)
+            Host.arc(c,x+r,y+r,r,2.0*a,3.0*a)
+        } else {Host.rect(c,x,y,w,h)}
+        if t.gradient {
+            let g=Host.pattern(x,y,x,y+h)
+            stop(g,t.color,0.0)
+            stop(g,t.end,1.0)
+            Host.source(c,g)
+            Host.drop_pattern(g)
+        } else {solid(c,t.color,t.alpha)}
+        Host.fill(c)
+    }
+    Host.cap(c,1)
+    for l in p.lines {
+        solid(c,l.color,l.alpha)
+        Host.start(c,l.x.to_f64(),l.y.to_f64())
+        Host.end_at(c,l.u.to_f64(),l.v.to_f64())
+        Host.width(c,l.radius.to_f64()*2.0)
+        Host.stroke(c)
+    }
+    for l in p.runs {
+        let bytes:Vec<u8> = []
+        for i in 0..l.length.to_u64() {bytes.push(p.text[l.offset.to_u64()+i])}
+        bytes.push(0)
+        Host.save(c)
+        let x=l.area.x.to_f64()
+        let y=l.area.y.to_f64()
+        let w=l.area.w.to_f64()
+        let h=l.area.h.to_f64()
+        Host.rect(c,x,y,w,h)
+        Host.clip(c)
+        solid(c,l.color,1.0)
+        if l.font==4 {Host.font(c,c"monospace",0,0)} else {Host.font(c,c"sans-serif",0,if l.font==3 {1} else {0})}
+        Host.size(c,l.size.to_f64())
+        let m=Metrics{x:0.0,y:0.0,w:0.0,h:0.0,dx:0.0,dy:0.0}
+        Host.measure(c,bytes.view_of(),mut m)
+        Host.start(c,x+(w-m.dx)*l.align.to_f64()*0.5,y+(h-m.h)*0.5-m.y)
+        Host.text(c,bytes.view_of())
+        Host.restore(c)
+    }
+    Host.finish(c)
+    Host.paint(c)
+    Host.destroy(c)
+    Host.free_surface(surface)
+    let _=Host.flush(d.display)
+}

@@ -1,0 +1,172 @@
+namespace scope
+
+@derive(Copy)
+struct Event { kind:u32, a:i32, b:i32 }
+
+fn allowed(b:u8) -> bool {
+    (b>=65 && b<=90) || (b>=48 && b<=57) || b==94 || b==46 || b==45 || b==61
+}
+fn valid(sym:str) -> bool {
+    if sym.len()==0 || sym.len()>16 {return false}
+    for i in 0..sym.len() { if !allowed(sym.byte(i)) {return false} }
+    true
+}
+fn restore(mut s:State) needs {std.sys.Fs,std.sys.Env} {
+    let home=std.sys.Env.var("LOCALAPPDATA") ?? std.sys.Env.var("XDG_CONFIG_HOME") ?? std.sys.Env.var("HOME") ?? ""
+    if home.len()>0 {s.file="$home/.ticker-blood.json"}
+    if !s.log && s.file.len()>0 {
+        if (try std.sys.Fs.read_text(s.file)).ok() is .Some(data) {
+            if (try std.json.decode<Vec<str>>(data)).ok() is .Some(syms) {
+                for sym in syms {
+                    if valid(sym) {s.rows.push(Quote{sym:sym.clone()})}
+                }
+                return
+            }
+        }
+    }
+    for sym in ["AMD","AAPL","MSFT","NVDA","AMZN","GOOGL","TSLA"] {
+        s.rows.push(Quote{sym:sym.clone()})
+    }
+}
+fn symbols(s:State) -> Vec<str> {
+    let names:Vec<str> = []
+    for q in s.rows {names.push(q.sym.clone())}
+    names
+}
+fn choose(mut s:State,idx:u64,r:u64) {
+    s.selected=idx
+    s.range=r
+    s.serial+=1
+    s.pending=true
+    s.dirty=true
+    s.history=Quote{}
+    s.plot.clear()
+    s.tail.clear()
+    reset_view(mut s)
+}
+fn add(mut s:State) {
+    if !valid(s.input) {s.focus=true;return}
+    let rows:Vec<Quote> = []
+    rows.push(Quote{sym:s.input.clone()})
+    for q in move std.mem.take(mut s.rows) {
+        if q.sym!=s.input {rows.push(move q)}
+    }
+    s.rows=move rows
+    s.offset=0
+    s.focus=false
+    s.input=""
+    s.saving=true
+    let r=s.range
+    choose(mut s,0,r)
+}
+fn zoom(mut s:State,closer:bool) {
+    let n=count(s)
+    s.span=if closer {min_n(s.plot.len(),max_n(12,n/2))} else {min_n(s.plot.len(),n*2)}
+    s.back=min_n(s.back,s.plot.len()-s.span)
+    s.inspect=false
+    s.dirty=true
+}
+fn inspect(mut s:State,delta:i32) {
+    let side=split(s) && s.x>=711.0
+    let x:f32=if side {711.0} else {316.0}
+    let w:f32=if side {215.0} else if split(s) {323.0} else {610.0}
+    let n=if side {s.tail.len()} else {count(s)}
+    if n==0 || s.x<x || s.x>x+w || s.y<232.0 || s.y>508.0 {
+        if s.inspect {s.dirty=true;s.inspect=false}
+        return
+    }
+    let i=min_n(n-1,((s.x-x)*n.to_f32()/w).to_u64())
+    if s.inspect && side==s.on_extra && delta!=0 {i=s.point}
+    if delta<0 {i=sub(i,1)}
+    if delta>0 {i=min_n(n-1,i+1)}
+    if !s.inspect || s.point!=i || side!=s.on_extra {s.dirty=true}
+    s.on_extra=side
+    s.inspect=true
+    s.point=i
+}
+fn input(mut s:State,e:Event,now:u64) {
+    if e.kind==2 {
+        s.w=e.a.to_f32()/16.0
+        s.h=e.b.to_f32()/16.0
+        s.dirty=true
+    }
+    if e.kind==7 || e.kind==8 {
+        let key=if e.kind==7 {e.a} else {e.b}
+        if key==27 {s.input="";s.focus=false;s.dirty=true;return}
+        if !s.focus {return}
+        if key==13 {add(mut s)}
+        else if key==127 || key==8 {
+            let t=""
+            for i in 0..sub(s.input.len(),1) {
+                let b=s.input.byte(i)
+                if b<128 {t.push_byte(b)}
+            }
+            s.input=t
+        } else if key>=32 && key<127 && s.input.len()<16 {
+            let b=std.text.ascii_upper(key.to_u8())
+            if b<128 && allowed(b) {s.input.push_byte(b)}
+        }
+        s.dirty=true
+        return
+    }
+    if e.kind==6 {
+        let d:i32=if e.b>0 || (e.b==0 && e.a>0) {-1} else {1}
+        if s.x<270.0 {
+            s.offset=if d<0 {sub(s.offset,1)} else {min_n(sub(s.rows.len(),7),s.offset+1)}
+            s.dirty=true
+        } else if s.y>=232.0 && s.y<=508.0 {
+            let n=count(s)
+            if n<s.plot.len() && !(split(s) && s.x>=711.0) {
+                let step=max_n(1,n/20)
+                s.back=if d<0 {min_n(s.plot.len()-n,s.back+step)} else {sub(s.back,step)}
+                s.inspect=false
+                s.dirty=true
+            } else {inspect(mut s,d)}
+        }
+    }
+    if e.kind<3 || e.kind>5 {return}
+    let k=scale(s)
+    let x=(e.a.to_f32()/16.0-(s.w-1040.0*k)*0.5)/k
+    let y=(e.b.to_f32()/16.0-(s.h-680.0*k)*0.5)/k
+    s.x=x
+    s.y=y
+    if e.kind==5 {s.drag=false}
+    if e.kind==4 {
+        s.dirty=true
+        s.focus=false
+        let r=s.range
+        let idx=s.selected
+        if x>=39.0 && x<206.0 && y>=70.0 && y<=103.0 {s.focus=true}
+        else if x>=206.0 && x<253.0 && y>=70.0 && y<=103.0 {add(mut s)}
+        else if x>=30.0 && x<259.0 && y>=110.0 && y<586.0 {
+            let ix=s.offset+((y-110.0)/68.0).to_u64()
+            if ix<s.rows.len() {choose(mut s,ix,r);rebuild(mut s,now)}
+        } else if x>=446.0 && x<532.0 && y>=23.0 && y<56.0 && idx<s.rows.len() {
+            let _=try s.rows.remove(idx)
+            s.offset=0
+            s.saving=true
+            choose(mut s,0,r)
+            rebuild(mut s,now)
+        } else if x>=537.0 && x<628.0 && y>=23.0 && y<56.0 {s.pending=true}
+        else if y>=580.0 && y<=614.0 && x>=290.0 && x<862.0 {
+            choose(mut s,idx,((x-290.0)/52.0).to_u64())
+            rebuild(mut s,now)
+        } else if y>=580.0 && y<=614.0 && x>=865.0 && x<938.0 {
+            s.candles=!s.candles
+            reset_view(mut s)
+            rebuild(mut s,now)
+        } else if y>=580.0 && y<=614.0 && x>=940.0 && x<1010.0 {zoom(mut s,x>=975.0)}
+        else if y>=232.0 && y<508.0 && x>=316.0 {
+            s.drag=true
+            s.anchor=x
+            s.anchor_back=s.back
+        }
+    }
+    let n=count(s)
+    if s.drag && n<s.plot.len() {
+        let delta=(x-s.anchor)*n.to_f32()/610.0
+        s.back=min_n(s.plot.len()-n,std.f32.max(0.0,s.anchor_back.to_f32()+delta).to_u64())
+        s.dirty=true
+    }
+    inspect(mut s,0)
+}

@@ -1,0 +1,113 @@
+namespace scope
+
+const MINT: u32 = 0x88ffaf
+const RED: u32 = 0xff886d
+const INK: u32 = 0x132c3a
+const GREY: u32 = 0xbcbeb6
+const AMBER: u32 = 0xffc56b
+
+@derive(Copy)
+struct Bounds { x:f32, y:f32, w:f32, h:f32 }
+struct Tile { area:Bounds, radius:f32, color:u32, end:u32, gradient:bool, alpha:f32=1.0 }
+struct Caption { area:Bounds, offset:u32, length:u32, size:f32, font:u8, align:u8, color:u32 }
+struct Segment { x:f32, y:f32, u:f32, v:f32, radius:f32, length:f32, color:u32, alpha:f32 }
+
+struct Face {
+    quads: Vec<Tile> = []
+    runs: Vec<Caption> = []
+    lines: Vec<Segment> = []
+    text: Vec<u8> = []
+    scale: f32 = 1.0
+    left: f32 = 0.0
+    top: f32 = 0.0
+}
+
+fn Face.rect(p: Face, x: f32, y: f32, w: f32, h: f32) -> Bounds {
+    Bounds{x:p.left+x*p.scale,y:p.top+y*p.scale,w:w*p.scale,h:h*p.scale}
+}
+fn Face.fade(mut p: Face,x:f32,y:f32,w:f32,h:f32,r:f32,a:u32,b:u32) {
+    let rect=p.rect(x,y,w,h)
+    let q=Tile{area:rect,radius:r*p.scale,color:a,end:b,gradient:true}
+    p.quads.push(q)
+}
+fn Face.box(mut p: Face,x:f32,y:f32,w:f32,h:f32,r:f32,col:u32) {
+    let rect=p.rect(x,y,w,h)
+    let q=Tile{area:rect,radius:r*p.scale,color:col,end:col,gradient:false}
+    p.quads.push(q)
+}
+fn Face.txt(mut p:Face,s:str,x:f32,y:f32,w:f32,size:f32,col:u32,font:u8=0,align:u8=0) {
+    let rect=p.rect(x,y,w,size+5.0)
+    let run=Caption{area:rect,offset:p.text.len().to_u32(),length:s.len().to_u32(),size:size*p.scale,font:font,align:align,color:col}
+    p.text.push_str(s)
+    p.runs.push(run)
+}
+fn Face.line(mut p:Face,x:f32,y:f32,u:f32,v:f32,col:u32,width:f32,alpha:f32=1.0) {
+    let k=p.scale
+    let d=std.f32.sqrt((u-x)*(u-x)+(v-y)*(v-y))*k
+    if d==0.0 { return }
+    let line=Segment{x:p.left+x*k,y:p.top+y*k,u:p.left+u*k,v:p.top+v*k,radius:width*k*0.5,length:d,color:col,alpha:alpha}
+    p.lines.push(line)
+}
+fn money(x:f64) -> str { std.text.fmt_f64_fixed(x,2) }
+fn Face.button(mut p:Face,x:f32,y:f32,w:f32,s:str,on:bool=false) {
+    p.box(x,y+1.0,w,30.0,6.0,0x8e8d86)
+    p.box(x,y,w,30.0,6.0,0x101111)
+    p.fade(x+1.0,y+1.0,w-2.0,27.0,5.0,0xffffff,0x595956)
+    if on { p.fade(x+2.0,y+2.0,w-4.0,25.0,4.0,0xe79d3b,0xffcd75) }
+    else { p.fade(x+2.0,y+2.0,w-4.0,25.0,4.0,0xfff9e7,0xc5bda9) }
+    p.txt(s,x,y+5.0,w,13.0,0x212727,3,1)
+}
+fn Face.meter(mut p:Face,x:f32,title:str,a:f64,b:f64,price:f64) {
+    p.box(x,24.0,177.0,123.0,10.0,0xe4eef2)
+    p.fade(x,22.0,177.0,123.0,10.0,0x111519,0x46525b)
+    p.fade(x+5.0,27.0,167.0,113.0,6.0,0x15648a,0xbbeefa)
+    p.fade(x+8.0,30.0,161.0,107.0,4.0,0x65bde4,0xdffbff)
+    let cx=x+88.0
+    p.txt(title,x+16.0,31.0,146.0,12.0,INK,3)
+    for i in 0..31 {
+        let t=(i.to_f64()-15.0)*0.066
+        let dx=std.f64.sin(t).to_f32()
+        let dy=std.f64.cos(t).to_f32()
+        let major=i%5==0
+        let len:f32=if major {54.0} else {60.0}
+        p.line(cx+dx*len,118.0-dy*len,cx+dx*65.0,118.0-dy*65.0,INK,if major {1.6} else {0.7})
+    }
+    if b>a {
+        let t=std.f64.max(-0.99,std.f64.min(0.99,1.98*((price-a)/(b-a)-0.5)))
+        p.line(cx,118.0,cx+std.f64.sin(t).to_f32()*69.0,118.0-std.f64.cos(t).to_f32()*69.0,0xab3411,2.0)
+    }
+    p.box(cx-6.0,112.0,12.0,12.0,6.0,INK)
+    p.txt(money(a),x+13.0,116.0,72.0,12.0,INK,3)
+    p.txt(money(b),x+101.0,116.0,65.0,12.0,INK,3,2)
+}
+fn Face.chassis(mut p:Face,active:u64,candles:bool) {
+    p.fade(0.0,0.0,1040.0,680.0,0.0,0x486a80,0x243e56)
+    p.fade(8.0,8.0,1024.0,664.0,12.0,0xd5e3e8,0x8ea5b3)
+    for i in 0..325 {
+        let y=14.0+i.to_f32()*2.0
+        let r=p.rect(14.0,y,1012.0,0.5)
+        p.quads.push(Tile{area:r,radius:0.0,color:0xadbfca,end:0xadbfca,gradient:false,alpha:0.3})
+    }
+    for x in [12.0f32,1016.0f32] {
+        for y in [12.0f32,656.0f32] {
+            p.box(x,y,11.0,11.0,5.0,0x131415)
+            p.fade(x+1.0,y+1.0,9.0,9.0,4.0,0xb2b2aa,0x424341)
+            p.line(x+2.0,y+5.0,x+9.0,y+5.0,0x171718,1.0)
+        }
+    }
+    p.box(20.0,31.0,248.0,617.0,10.0,0xa4a29b)
+    p.box(20.0,30.0,248.0,617.0,10.0,0x090a09)
+    p.fade(22.0,32.0,244.0,613.0,8.0,0x080d0d,0x253131)
+    p.fade(24.0,34.0,240.0,609.0,6.0,0x10271e,0x08160f)
+    p.txt("WATCHLIST",41.0,45.0,180.0,14.0,MINT,3)
+    p.fade(281.0,156.0,734.0,411.0,28.0,0x394148,0x101416)
+    p.box(287.0,162.0,722.0,399.0,24.0,0x070e0d)
+    p.fade(294.0,169.0,708.0,385.0,21.0,0x122e22,0x06150f)
+    p.button(208.0,71.0,41.0,"+")
+    p.button(447.0,24.0,84.0,"Remove")
+    p.button(538.0,24.0,88.0,"Refresh")
+    p.button(941.0,581.0,32.0,"−")
+    p.button(976.0,581.0,32.0,"+")
+    for i in 0..11 { p.button(291.0+52.0*i.to_f32(),581.0,50.0,label(i),i==active) }
+    p.button(867.0,581.0,70.0,if candles {"Line"} else {"Candles"})
+}

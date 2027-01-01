@@ -1,0 +1,74 @@
+namespace scope
+
+// Keep nearby edits together without forcing the entire chart to repaint
+// when only the watchlist and the clock change.
+struct Damage { regions:Vec<Bounds> = [] }
+fn overlaps(a:Bounds,b:Bounds) -> bool {
+    a.x<=b.x+b.w && b.x<=a.x+a.w && a.y<=b.y+b.h && b.y<=a.y+a.h
+}
+fn includes(d:Damage,b:Bounds) -> bool {
+    for r in d.regions {if overlaps(r,b) {return true}}
+    false
+}
+fn union_rect(a:Bounds,b:Bounds) -> Bounds {
+    let x=std.f32.min(a.x,b.x)
+    let y=std.f32.min(a.y,b.y)
+    Bounds{x:x,y:y,w:std.f32.max(a.x+a.w,b.x+b.w)-x,h:std.f32.max(a.y+a.h,b.y+b.h)-y}
+}
+fn mark(mut d:Damage,b:Bounds) {
+    // Clip on integral points so antialiasing never accumulates at an edge.
+    let x=std.f32.floor(b.x)-2.0
+    let y=std.f32.floor(b.y)-2.0
+    let r=Bounds{x:x,y:y,w:std.f32.ceil(b.x+b.w)+2.0-x,h:std.f32.ceil(b.y+b.h)+2.0-y}
+    let i=0u64
+    while i<d.regions.len() {
+        if overlaps(r,d.regions[i]) || d.regions.len()>=12 {
+            r=union_rect(r,d.regions[i])
+            let _=d.regions.remove(i) ?? r
+            i=0
+        } else {i+=1}
+    }
+    d.regions.push(r)
+}
+fn stroke_rect(l:Segment) -> Bounds {
+    let r=l.radius
+    Bounds{x:std.f32.min(l.x,l.u)-r,y:std.f32.min(l.y,l.v)-r,w:std.f32.abs(l.x-l.u)+2.0*r,h:std.f32.abs(l.y-l.v)+2.0*r}
+}
+fn same_rect(a:Bounds,b:Bounds) -> bool {a.x==b.x && a.y==b.y && a.w==b.w && a.h==b.h}
+fn same_text(a:Face,b:Face,i:u64) -> bool {
+    let x=a.runs[i]
+    let y=b.runs[i]
+    if !same_rect(x.area,y.area) || x.size!=y.size || x.color!=y.color || x.font!=y.font || x.align!=y.align || x.length!=y.length {return false}
+    for j in 0..x.length.to_u64() {
+        if a.text[x.offset.to_u64()+j]!=b.text[y.offset.to_u64()+j] {return false}
+    }
+    true
+}
+fn damage(a:Face,b:Face) -> Damage {
+    let d=Damage{}
+    // Both the discarded extent and its replacement must be restored.
+    for i in 0..max_n(a.quads.len(),b.quads.len()) {
+        if i<a.quads.len() && i<b.quads.len() {
+            let x=a.quads[i]
+            let y=b.quads[i]
+            if same_rect(x.area,y.area) && x.radius==y.radius && x.color==y.color && x.end==y.end && x.gradient==y.gradient && x.alpha==y.alpha {continue}
+        }
+        if i<a.quads.len() {mark(mut d,a.quads[i].area)}
+        if i<b.quads.len() {mark(mut d,b.quads[i].area)}
+    }
+    for i in 0..max_n(a.lines.len(),b.lines.len()) {
+        if i<a.lines.len() && i<b.lines.len() {
+            let x=a.lines[i]
+            let y=b.lines[i]
+            if x.x==y.x && x.y==y.y && x.u==y.u && x.v==y.v && x.radius==y.radius && x.color==y.color && x.alpha==y.alpha {continue}
+        }
+        if i<a.lines.len() {mark(mut d,stroke_rect(a.lines[i]))}
+        if i<b.lines.len() {mark(mut d,stroke_rect(b.lines[i]))}
+    }
+    for i in 0..max_n(a.runs.len(),b.runs.len()) {
+        if i<a.runs.len() && i<b.runs.len() && same_text(a,b,i) {continue}
+        if i<a.runs.len() {mark(mut d,a.runs[i].area)}
+        if i<b.runs.len() {mark(mut d,b.runs[i].area)}
+    }
+    d
+}

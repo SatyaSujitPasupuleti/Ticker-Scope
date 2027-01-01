@@ -1,0 +1,174 @@
+namespace scope
+
+fn sample() -> Quote {
+    let now=1798582200u64
+    let data=r#"{"chart":{"result":[{"meta":{"longName":"Test Co","regularMarketPrice":100.0,"regularMarketTime":1798578000,"previousClose":98.0,"hasPrePostMarketData":true,"currentTradingPeriod":{"regular":{"start":1798554600,"end":1798578000},"pre":{"start":1798534800,"end":1798554600},"post":{"start":1798578000,"end":1798592400}}},"timestamp":[1798554600,1798578000,1798578060,1798578120,1798578300],"indicators":{"quote":[{"open":[98,100,null,102,101],"high":[100,104,null,103,106],"low":[96,99,null,100,100],"close":[100,102,null,101,105]}]}}]}}"#
+    parse_quote("TEST",data,now) ?? Quote{}
+}
+
+test "Yahoo OHLC null handling and live extended price" {
+    let q=sample()
+    assert q.bars.len()==4
+    assert q.bars[1].h==104.0
+    assert extra(q,1798582200)
+    assert live(q,1798582200)==105.0
+    assert live(q,1798577999)==100.0
+    assert pct(live(q,1798582200),q.price)==5.0
+    assert !extra(q,1798592400)
+    assert (try parse_quote("TEST","{}",0)).ok() is .None
+}
+test "market edges, NY summer time and holidays" {
+    let q=sample()
+    assert session(q,q.pre)==1
+    assert session(q,q.open)==2
+    assert session(q,q.close)==3
+    assert session(q,q.end)==0
+    assert eastern(1798582200)==1798582200u64-18000
+    assert eastern(1782864000)==1782864000u64-14400
+    assert holiday(20261225)
+    assert short_day(20261127)
+    assert cadence(1)==60 && cadence(2)==30 && cadence(3)==60 && cadence(0)==0
+    let s=State{}
+    s.rows.push(sample())
+    assert deadline(s,1798582200000)==1798582260000
+    assert deadline(s,1798577999000)==1798578000000
+}
+test "all long ranges use true minute bars and five-minute extended candles" {
+    let s=State{}
+    s.rows.push(sample())
+    for i in 1..11 {
+        s.range=i
+        s.history=sample()
+        s.candles=false
+        rebuild(mut s,1798582200)
+        assert s.plot.len()==1 && s.tail.len()==3 && split(s)
+        s.candles=true
+        rebuild(mut s,1798582200)
+        assert s.tail.len()==2
+        assert s.tail[0].o==100.0 && s.tail[0].c==101.0
+        assert s.tail[0].h==104.0 && s.tail[0].l==99.0
+        assert s.tail[1].c==105.0
+    }
+}
+test "watchlist edits, range selection, zoom, wheel, candles and stale jobs" {
+    let s=State{}
+    s.input="TEST"
+    add(mut s)
+    assert s.rows.len()==1
+    s.input="TEST"
+    add(mut s)
+    assert s.rows.len()==1
+    assert !valid("../bad") && valid("BRK-B") && valid("BTC-USD")
+    let now=1798582200u64
+    s.rows[0]=sample()
+    rebuild(mut s,now)
+    let e=Event{kind:4,a:880*16,b:590*16}
+    input(mut s,e,now)
+    assert s.candles
+    input(mut s,Event{a:395*16,..e},now)
+    assert s.range==2
+    let old=Batch{serial:0,selected:"TEST",range:0}
+    apply(mut s,move old,now*1000)
+    assert s.range==2
+    for i in 0..100 { s.plot.push(Bar{t:i,o:2.0,h:2.0,l:1.0,c:1.0}) }
+    s.candles=false
+    zoom(mut s,true)
+    assert count(s)==50
+    s.x=350.0
+    s.y=290.0
+    input(mut s,Event{kind:6,a:0,b:16,..e},now)
+    assert s.back>0
+    zoom(mut s,false)
+    assert s.back==0
+    inspect(mut s,0)
+    assert s.inspect
+}
+
+test "host-free watchlist, chart and gauge display lists" {
+    let now=1798582200u64
+    let s=State{}
+    let blank=compose(s,now)
+    assert blank.quads.len()>325 && blank.runs.len()>11
+    s.rows.push(sample())
+    for i in 0..11 {
+        s.range=i
+        s.history=sample()
+        for mode in [false,true] {
+            s.candles=mode
+            rebuild(mut s,now)
+            let frame=compose(s,now)
+            assert frame.lines.len()>blank.lines.len()
+            assert frame.runs.len()>blank.runs.len()
+            assert frame.quads.len()>blank.quads.len()
+            for label in frame.runs {
+                assert label.offset.to_u64()+label.length.to_u64()<=frame.text.len()
+            }
+        }
+    }
+}
+
+test "cached frames restore old strokes, changed labels and removed tiles" {
+    let a=Face{}
+    let b=Face{}
+    a.chassis(0,false)
+    b.chassis(0,false)
+    assert damage(a,b).regions.len()==0
+    a.txt("22:00",446.0,626.0,292.0,12.0,INK)
+    b.txt("22:01",446.0,626.0,292.0,12.0,INK)
+    let clock=damage(a,b)
+    assert clock.regions.len()==1
+    assert !includes(clock,Bounds{x:316.0,y:232.0,w:600.0,h:276.0})
+    a.line(400.0,300.0,450.0,320.0,MINT,8.0)
+    b.line(400.0,450.0,450.0,480.0,MINT,8.0)
+    a.box(32.0,112.0,180.0,65.0,5.0,MINT)
+    let changed=damage(a,b)
+    assert includes(changed,Bounds{x:398.0,y:298.0,w:1.0,h:1.0})
+    assert includes(changed,Bounds{x:451.0,y:481.0,w:1.0,h:1.0})
+    assert includes(changed,Bounds{x:32.0,y:112.0,w:1.0,h:1.0})
+    assert !includes(changed,Bounds{x:900.0,y:55.0,w:20.0,h:20.0})
+}
+
+test "overlapping minutes keep the whole chart and replace the changing candle" {
+    let q=sample()
+    q.us=true
+    let t=q.close+1200
+    q.fetched=t
+    q.full_at=t
+    q.bars.push(Bar{t:t-600,o:100.0,h:104.0,l:99.0,c:103.0})
+    q.bars.push(Bar{t:t,o:103.0,h:104.0,l:100.0,c:101.0})
+    let hint=tail_for(q,t+30)
+    assert hint.first==t-600 && hint.last==t
+    let fresh=sample()
+    fresh.prev=111.0
+    fresh.bars.clear()
+    fresh.bars.push(q.bars[4])
+    assert !matches(hint,fresh)
+    fresh.bars.push(Bar{t:t,o:103.0,h:106.0,l:100.0,c:105.0})
+    fresh.bars.push(Bar{t:t+60,o:105.0,h:108.0,l:101.0,c:107.0})
+    assert matches(hint,fresh)
+    fresh.close+=60
+    assert !matches(hint,fresh)
+    fresh.close-=60
+    fresh.bars[1].t=t-600
+    assert !matches(hint,fresh)
+    fresh.bars[1].t=t
+    join_tail(q,mut fresh)
+    assert fresh.bars.len()==7 && fresh.bars[0].t==q.bars[0].t
+    assert fresh.bars[5].h==106.0 && fresh.bars[6].c==107.0
+    assert fresh.prev==q.prev && fresh.full_at==t
+    assert tail_for(q,t+300).first==0
+    q.fetched=t+900
+    assert tail_for(q,t+900).first==0
+    q.full_at=t+900
+    q.stale=true
+    assert tail_for(q,t+901).first==0
+}
+
+test "only short refresh batches use reduced parallelism" {
+    let tails:Vec<Tail> = []
+    for i in 0..7 {tails.push(Tail{first:60})}
+    assert concurrency(tails,0)==2
+    assert concurrency(tails,1)==8
+    tails.push(Tail{})
+    assert concurrency(tails,0)==8
+}

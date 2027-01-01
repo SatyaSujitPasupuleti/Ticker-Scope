@@ -1,0 +1,177 @@
+namespace scope
+
+fn data_time(t:u64,short:bool) -> str {
+    let et=eastern(t)
+    if short {return clock_label(et)}
+    std.time.format_date(date_at(et))
+}
+fn py(x:f64,lo:f64,hi:f64) -> f32 {
+    if hi<=lo {return 370.0}
+    491.44-242.88*((x-lo)/(hi-lo)).to_f32()
+}
+fn shade(mut p:Face,x:f32,w:f32,st:u64) {
+    let tint:u32=if st==1 {AMBER} else {0x9bcaff}
+    if st==1 {p.fade(x,232.0,w,276.0,0.0,0x42391e,0x241f10)}
+    else {p.fade(x,232.0,w,276.0,0.0,0x1b3458,0x101d35)}
+    p.line(x,231.0,x+w,231.0,tint,1.5)
+    p.line(x,232.0,x,508.0,tint,0.8)
+    if w>78.0 {p.txt(name_of(st),x,213.0,w,10.0,tint,3,1)}
+}
+fn px(i:u64,n:u64,x:f32,w:f32) -> f32 {x+(i.to_f32()+0.5)*w/n.to_f32()}
+fn plot(mut p:Face,s:State,bars:Vec<Bar>,start:u64,n:u64,x:f32,w:f32,tail:bool,show_price:bool) {
+    if n==0 {return}
+    let lo=bars[start].l
+    let hi=bars[start].h
+    for i in start..(start+n) {
+        lo=std.f64.min(lo,bars[i].l)
+        hi=std.f64.max(hi,bars[i].h)
+    }
+    let dx=w/n.to_f32()
+    let grid:u32=if tail {0x415055} else {0x305441}
+    for i in 0..13 {
+        let a=x+w*i.to_f32()/12.0
+        p.line(a,232.0,a,508.0,grid,0.55)
+    }
+    for i in 0..5 {
+        let y=249.0+60.5*i.to_f32()
+        p.line(x,y,x+w,y,grid,0.8)
+        p.txt(money(hi-(hi-lo)*i.to_f64()/4.0),x+w+4.0,y-8.0,65.0,11.0,GREY,4)
+    }
+    let last=bars[start+n-1]
+    if s.candles {
+        for i in 0..n {
+            let b=bars[start+i]
+            let col=if b.c>=b.o {MINT} else {RED}
+            let a=px(i,n,x,w)
+            let o=py(b.o,lo,hi)
+            let c=py(b.c,lo,hi)
+            let width=std.f32.max(0.55,std.f32.min(11.0,dx*0.68))
+            p.line(a,py(b.h,lo,hi),a,py(b.l,lo,hi),col,std.f32.min(1.2,width))
+            p.line(a,std.f32.min(o,c),a,std.f32.max(o,c)+0.8,col,width)
+        }
+    } else {
+        for layer in 0..3 {
+            let width:f32=if layer==0 {8.0} else if layer==1 {4.0} else {1.6}
+            let alpha:f32=if layer==0 {0.045} else if layer==1 {0.13} else {1.0}
+            for i in 1..n {
+                p.line(px(i-1,n,x,w),py(bars[start+i-1].c,lo,hi),px(i,n,x,w),py(bars[start+i].c,lo,hi),MINT,width,alpha)
+            }
+        }
+        p.box(px(n-1,n,x,w)-3.0,py(last.c,lo,hi)-3.0,6.0,6.0,3.0,MINT)
+    }
+    if show_price {
+        let y=py(last.c,lo,hi)
+        p.box(x+w+2.0,y-10.0,71.0,20.0,4.0,0x184436)
+        p.txt(money(last.c),x+w+4.0,y-8.0,65.0,12.0,MINT,3)
+    }
+    if s.inspect && s.on_extra==tail {
+        let i=min_n(s.point,n-1)
+        let b=bars[start+i]
+        let a=px(i,n,x,w)
+        let y=py(b.c,lo,hi)
+        p.line(a,232.0,a,508.0,AMBER,0.95)
+        p.line(x,y,x+w,y,AMBER,0.75)
+        p.box(a-3.0,y-3.0,6.0,6.0,3.0,AMBER)
+        p.txt(data_time(b.t,tail || s.range<2),316.0,187.0,158.0,14.0,0xfff8e8,3)
+        let summary=if s.candles {"O ${money(b.o)}   H ${money(b.h)}   L ${money(b.l)}   C ${money(b.c)}"} else {"Close    ${money(b.c)}"}
+        p.txt(summary,490.0,187.0,489.0,14.0,MINT,4)
+    }
+    let short=tail || s.range<2
+    p.txt(data_time(bars[start].t,short),x,521.0,120.0,12.0,GREY)
+    p.txt(data_time(last.t,short),x+w-65.0,521.0,120.0,12.0,GREY,0,2)
+}
+fn chart(mut p:Face,s:State,q:Quote,now:u64) {
+    let n=count(s)
+    if n==0 {
+        let note=if q.stale || s.history.stale {"Quote unavailable. Check symbol or press Refresh."} else {"Loading chart…"}
+        p.txt(note,316.0,190.0,640.0,16.0,MINT)
+        return
+    }
+    let start=s.plot.len()-n-s.back
+    let divided=split(s)
+    let w:f32=if divided {323.0} else {610.0}
+    if !s.inspect {
+        p.txt(if s.candles {"CANDLESTICKS"} else {"PRICE TRACE"},316.0,187.0,155.0,14.0,MINT,3)
+        p.txt(if n<s.plot.len() {"Hover to inspect    ·    Scroll or drag to pan"} else {"Hover to inspect    ·    Scroll to step    ·    Zoom + to pan"},475.0,187.0,510.0,14.0,GREY)
+    }
+    if s.range==0 && q.extended {
+        let i=0u64
+        while i<n {
+            let st=session(q,s.plot[start+i].t)
+            let j=i+1
+            while j<n && session(q,s.plot[start+j].t)==st {j+=1}
+            let x=316.0+w*i.to_f32()/n.to_f32()
+            let width=w*(j-i).to_f32()/n.to_f32()
+            if st==1 || st==3 {shade(mut p,x,width,st)}
+            if st==2 && width>80.0 {p.txt("REGULAR",x,213.0,width,10.0,MINT,3,1)}
+            i=j
+        }
+    }
+    plot(mut p,s,s.plot,start,n,316.0,w,false,!divided && s.back==0 && session(q,now)>0)
+    let left:f32=if divided {316.0} else {520.0}
+    let y:f32=if divided {544.0} else {527.0}
+    let length:f32=if divided {320.0} else {258.0}
+    p.box(left,y,length,4.0,2.0,0x315444)
+    p.box(left+length*start.to_f32()/s.plot.len().to_f32(),y,length*n.to_f32()/s.plot.len().to_f32(),4.0,2.0,MINT)
+    if divided {
+        p.txt("${label(s.range)}   ·   REGULAR HOURS",316.0,212.0,280.0,11.0,GREY,3)
+        shade(mut p,711.0,215.0,session(q,now))
+        plot(mut p,s,s.tail,0,s.tail.len(),711.0,215.0,true,true)
+    }
+}
+
+fn scale(s:State) -> f32 {std.f32.max(0.01,std.f32.min(s.w/1040.0,s.h/680.0))}
+fn compose(s:State,now:u64) -> Face {
+    let k=scale(s)
+    let p=Face{scale:k,left:(s.w-1040.0*k)/2.0,top:(s.h-680.0*k)/2.0}
+    p.chassis(s.range,s.candles)
+    p.box(38.0,72.0,166.0,29.0,6.0,if s.focus {0x3a90c8} else {0x445451})
+    p.box(40.0,74.0,162.0,25.0,5.0,0x1c2022)
+    let prompt=if s.focus {"${s.input}|"} else if s.input.len()==0 {"Add symbol, e.g. AMD"} else {s.input.clone()}
+    p.txt(prompt,45.0,77.0,150.0,13.0,GREY)
+    for i in s.offset..min_n(s.rows.len(),s.offset+7) {
+        let row=s.rows[i]
+        let y=110.0+68.0*(i-s.offset).to_f32()
+        if i==s.selected {p.fade(30.0,y,227.0,62.0,6.0,0x226244,0x133e2e)}
+        else {p.line(40.0,y+64.0,247.0,y+64.0,0x274335,1.0)}
+        p.txt(row.sym,41.0,y+7.0,112.0,16.0,MINT,3)
+        p.txt(row.short,41.0,y+32.0,111.0,12.0,GREY)
+        if row.fetched!=0 {
+            let price=live(row,now)
+            let change=pct(price,reference(row,now))
+            p.txt(money(price),162.0,y+7.0,92.0,15.0,MINT,4)
+            if !row.stale {p.txt("${signed(change)}%",162.0,y+32.0,92.0,12.0,if change<0.0 {RED} else {MINT},3)}
+        }
+        if row.stale {p.txt("Unavailable",162.0,y+32.0,92.0,12.0,RED,3)}
+    }
+    p.txt("% vs regular close",41.0,604.0,214.0,12.0,GREY)
+    if s.rows.len()==0 {
+        p.txt("Add a symbol to get started",315.0,200.0,520.0,20.0,MINT,3)
+        return p
+    }
+    let q=s.rows[s.selected]
+    let price=live(q,now)
+    p.txt(q.sym,292.0,23.0,150.0,26.0,INK,3)
+    p.txt(q.title,292.0,55.0,338.0,15.0,INK)
+    p.meter(645.0,"DAY RANGE",q.low,q.high,q.price)
+    p.meter(832.0,"52 WEEK RANGE",q.year_low,q.year_high,q.price)
+    chart(mut p,s,q,now)
+    if q.fetched!=0 {
+        p.txt("${money(price)} ${q.currency}",290.0,75.0,342.0,31.0,INK,4)
+        let base=if s.range==0 || s.plot.len()==0 {reference(q,now)} else {s.plot[0].c}
+        let tag=if s.range!=0 {label(s.range)} else if extra(q,now) {"vs reg close"} else {"vs prev close"}
+        p.txt("${signed(price-base)}  (${signed(pct(price,base))}%)  $tag",292.0,116.0,350.0,15.0,if price<base {0x942b1c} else {0x12543d},4)
+        let state=session(q,now)
+        let lamp:u32=match state {0=>0xff4646,2=>0x34ea70,_=>0xffb323}
+        p.box(292.0,626.0,18.0,18.0,9.0,0x22323a)
+        p.fade(295.0,629.0,12.0,12.0,6.0,lamp,(lamp>>1)&0x7f7f7f)
+        p.box(298.0,630.0,4.0,3.0,1.0,0xfff8e8)
+        p.txt(name_of(state),316.0,626.0,127.0,13.0,INK,3)
+        let t=eastern(q.fetched)
+        p.txt("Last updated   ${clock_label(t)}:${two(t%60)} ET",446.0,626.0,292.0,12.0,INK)
+        let sec=if s.forced!=0 {s.forced} else {cadence(state)}
+        let note=if s.save_error {"Watchlist save failed"} else if q.stale || s.history.stale {"Stale data · Refresh failed"} else if sec==0 {"Auto refresh paused"} else {"Auto refresh every $sec seconds"}
+        p.txt(note,754.0,626.0,252.0,12.0,INK,3)
+    }
+    p
+}

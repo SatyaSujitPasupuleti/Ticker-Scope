@@ -1,0 +1,1 @@
+ ffi:Ffi {symbols:["X*","cairo_*","poll","eventfd","eventfd_read","eventfd_write","close"],linux:Link{libs:["X11","cairo"]}}

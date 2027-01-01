@@ -1,0 +1,165 @@
+namespace scope
+
+fn min_n(a:u64,b:u64) -> u64 { if a<b {a} else {b} }
+fn max_n(a:u64,b:u64) -> u64 { if a>b {a} else {b} }
+fn sub(a:u64,b:u64) -> u64 { if a>b {a-b} else {0} }
+fn pct(x:f64,base:f64) -> f64 { if base==0.0 {0.0} else {(x-base)*100.0/base} }
+fn signed(x:f64) -> str { if x>=0.0 {"+${money(x)}"} else {money(x)} }
+fn two(n:u64) -> str { if n<10 {"0$n"} else {"$n"} }
+fn clock_label(t:u64) -> str { "${two(t/3600%24)}:${two(t/60%60)}" }
+fn date_at(t:u64) -> std.time.Date { std.time.civil_from_days((t/86400).to_i64()) }
+fn month_sunday(y:i32,m:std.time.Month) -> u64 {
+    let first=std.time.days_from_civil(std.time.Date{year:y,month:m,day:1}).to_u64()
+    first+(7-(first+4)%7)%7
+}
+fn eastern(t:u64) -> u64 {
+    if t<31536000 {return t}
+    let y=date_at(t).year
+    let start=(month_sunday(y,3)+7)*86400+7*3600
+    let end=month_sunday(y,11)*86400+6*3600
+    if t>=start && t<end {t-14400} else {t-18000}
+}
+fn date_id(t:u64) -> u64 {
+    let d=date_at(t)
+    d.year.to_u64()*10000+d.month.to_u64()*100+d.day.to_u64()
+}
+fn holiday(id:u64) -> bool {
+    for h in [20260101u64,20260119,20260216,20260403,20260525,20260619,20260703,20260907,20261126,20261225,
+       20270101,20270118,20270215,20270326,20270531,20270618,20270705,20270906,20271125,20271224,
+       20280117,20280221,20280414,20280529,20280619,20280704,20280904,20281123,20281225,
+       20290101,20290115,20290219,20290330,20290528,20290619,20290704,20290903,20291122,20291225] {
+        if id==h {return true}
+    }
+    false
+}
+fn short_day(id:u64) -> bool {
+    for h in [20261127u64,20261224,20271126,20280703,20281124,20290703,20291123,20291224] {if id==h {return true}}
+    false
+}
+// 0 closed, 1 pre, 2 regular, 3 post. Prefer Yahoo's exchange times.
+fn session(q:Quote,t:u64) -> u64 {
+    if q.open>0 && t>=q.pre && t<q.end {
+        if t>=q.open && t<q.close {return 2}
+        if q.extended {return if t<q.open {1} else {3}}
+        return 0
+    }
+    if !q.us {return 0}
+    let wall=eastern(t)
+    let wd=(wall/86400+4)%7
+    let m=wall/60%1440
+    if wd==0 || wd==6 || m<240 || m>=1200 {return 0}
+    let id=date_id(wall)
+    if holiday(id) {return 0}
+    let close=if short_day(id) {780u64} else {960u64}
+    if m>=570 && m<close {return 2}
+    if !q.extended {return 0}
+    if m<570 {return 1}
+    if m<close+240 {return 3}
+    0
+}
+fn name_of(state:u64) -> str {
+    match state {1=>"PRE-MARKET",2=>"OPEN",3=>"AFTER-HOURS",_=>"CLOSED"}
+}
+fn cadence(state:u64) -> u64 { match state {2=>30,1=>60,3=>60,_=>0} }
+fn extra(q:Quote,now:u64) -> bool {
+    let s=session(q,now)
+    if (s!=1 && s!=3) || q.bars.len()==0 {return false}
+    let t=q.bars[q.bars.len()-1].t
+    t<=now+60 && t>=sub(now,57600) && session(q,t)==s
+}
+fn live(q:Quote,now:u64) -> f64 {
+    if extra(q,now) {q.bars[q.bars.len()-1].c} else {q.price}
+}
+fn reference(q:Quote,now:u64) -> f64 {if extra(q,now){q.price}else{q.prev}}
+fn merge(mut bars:Vec<Bar>,b:Bar,bucket:u64) {
+    let n=bars.len()
+    if n>0 && bars[n-1].t==bucket {
+        let prev=bars[n-1]
+        bars[n-1]=Bar{t:bucket,o:prev.o,h:std.f64.max(prev.h,b.h),l:std.f64.min(prev.l,b.l),c:b.c}
+    } else {
+        bars.push(Bar{t:bucket,..b})
+    }
+}
+
+struct State {
+    rows: Vec<Quote> = []
+    selected: u64 = 0
+    offset: u64 = 0
+    range: u64 = 0
+    history: Quote = Quote {}
+    candles: bool = false
+    focus: bool = false
+    input: str = ""
+    busy: bool = false
+    pending: bool = true
+    serial: u64 = 1
+    dirty: bool = true
+    saving: bool = false
+    file: str = ""
+    save_error: bool = false
+    w: f32 = 1040.0
+    h: f32 = 680.0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    drag: bool = false
+    anchor: f32 = 0.0
+    anchor_back: u64 = 0
+    back: u64 = 0
+    span: u64 = 0
+    inspect: bool = false
+    point: u64 = 0
+    on_extra: bool = false
+    plot: Vec<Bar> = []
+    tail: Vec<Bar> = []
+    next: u64 = 0
+    forced: u64 = 0
+    log: bool = false
+}
+fn count(s:State) -> u64 {
+    let n=s.plot.len()
+    if s.span!=0 {return min_n(n,s.span)}
+    if s.candles {return min_n(n,76)}
+    n
+}
+fn split(s:State) -> bool { s.tail.len()>0 && s.back==0 }
+fn reset_view(mut s:State) {
+    s.back=0
+    s.span=0
+    s.inspect=false
+    s.drag=false
+}
+fn rebuild(mut s:State,now:u64) {
+    s.plot.clear()
+    s.tail.clear()
+    if s.selected>=s.rows.len() {return}
+    let q=s.rows[s.selected]
+    let state=session(q,now)
+    let ext=extra(q,now)
+    let bound=if state==1 {q.pre} else {q.close}
+    if s.range==0 {
+        for b in q.bars {s.plot.push(b)}
+    } else {
+        for b in s.history.bars {
+            if !ext || b.t<bound {s.plot.push(b)}
+        }
+        if ext {
+            for b in q.bars {
+                if b.t>=bound && b.t<=now+60 {
+                    let t=if s.candles {bound+(b.t-bound)/300*300} else {b.t}
+                    merge(mut s.tail,b,t)
+                }
+            }
+        }
+    }
+    let n=s.plot.len()
+    if state==2 && n>0 && q.stamp>=s.plot[n-1].t {
+        let t=q.stamp
+        let last=s.plot[n-1].t
+        let step=if s.range==0 {60u64} else {300u64}
+        let bucket=if s.range<2 && t>=q.open {q.open+(t-q.open)/step*step} else {last}
+        let p=q.price
+        merge(mut s.plot,Bar{t,o:p,h:p,l:p,c:p},max_n(bucket,last))
+    }
+    s.back=min_n(s.back,sub(s.plot.len(),count(s)))
+    s.inspect=false
+}

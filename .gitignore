@@ -1,0 +1,5 @@
+dist/
+.blood/
+.cache/
+.DS_Store
+.ticker-blood.json

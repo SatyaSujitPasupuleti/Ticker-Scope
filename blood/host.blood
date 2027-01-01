@@ -1,0 +1,281 @@
+namespace scope
+
+@derive(Copy)
+@repr(transparent)
+struct Obj { priv raw:u64 }
+@derive(Copy)
+@repr(C)
+struct Pair { x:f64, y:f64 }
+@derive(Copy)
+@repr(C)
+struct Box { x:f64,y:f64,w:f64,h:f64 }
+struct Desktop { app:Obj, win:Obj, view:Obj, mode:Obj, pool:Obj }
+
+struct RenderCache { last:Face=Face{}, width:f64=0.0, height:f64=0.0, density:f64=0.0 }
+
+// Create the application event on the main thread. The outer autorelease
+// pool owns it until the worker joins. Only queue insertion runs off-thread.
+struct WakeTarget { app:Obj, event:Obj }
+struct RefreshActivity { pool:Obj, process:Obj, token:Obj }
+shareable extern service Wake {
+    @objc_class("NSProcessInfo") fn process_class() -> Obj
+    @objc("processInfo") fn process(o:Obj) -> Obj
+    @objc_class("NSString") fn string() -> Obj
+    @objc("stringWithUTF8String:") fn reason(o:Obj,v:std.ffi.CStr) -> Obj
+    @objc("beginActivityWithOptions:reason:") fn begin(o:Obj,flags:u64,reason:Obj) -> Obj
+    @objc("endActivity:") fn end_activity(o:Obj,token:Obj)
+    @objc_class("NSAutoreleasePool") fn pool() -> Obj
+    @objc("new") fn new_obj(o:Obj) -> Obj
+    @objc("drain") fn drain(o:Obj)
+    @objc("postEvent:atStart:") fn post(o:Obj,e:Obj,front:bool)
+}
+// NSActivityBackground describes automatic work without preventing idle
+// sleep. The worker releases its token and pool before waiting for a job.
+fn begin_refresh() -> RefreshActivity needs {Wake} {
+    let pool=Wake.new_obj(Wake.pool())
+    let process=Wake.process(Wake.process_class())
+    let reason=Wake.reason(Wake.string(),c"Refresh Ticker quotes")
+    let token=Wake.begin(process,0xff,reason)
+    RefreshActivity{pool:pool,process:process,token:token}
+}
+fn end_refresh(a:RefreshActivity) needs {Wake} {
+    Wake.end_activity(a.process,a.token)
+    Wake.drain(a.pool)
+}
+fn wake_target(d:Desktop) -> WakeTarget needs {Host} {
+    let e=Host.completion(Host.events(),15,Pair{x:0.0,y:0.0},0,0.0,0,0,77,0,0)
+    WakeTarget{app:d.app,event:e}
+}
+fn notify_ui(w:WakeTarget) needs {Wake} {
+    let pool=Wake.new_obj(Wake.pool())
+    Wake.post(w.app,w.event,true)
+    Wake.drain(pool)
+}
+
+extern service Host {
+    @objc_class("NSEvent") fn events() -> Obj
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:") fn completion(o:Obj,t:u64,move pt:Pair,flags:u64,time:f64,win:i64,ctx:u64,subtype:i16,a:i64,b:i64) -> Obj
+    @objc("subtype") fn subtype(o:Obj) -> i16
+    @objc("image") fn current(o:Obj) -> Option<Obj>
+    @objc("backingScaleFactor") fn density(o:Obj) -> f64
+    @objc("appendBezierPathWithRect:") fn append(o:Obj,move rect:Box)
+    @objc("addClip") fn clip(o:Obj)
+    @objc("setNeedsDisplayInRect:") fn invalidate(o:Obj,move rect:Box)
+    @objc("isFlipped") fn flipped(o:Obj) -> bool
+    @objc_class("NSImage") fn image() -> Obj
+    @objc_class("NSColor") fn color() -> Obj
+    @objc_class("NSFont") fn font() -> Obj
+    @objc_class("NSGradient") fn gradient() -> Obj
+    @objc_class("NSBezierPath") fn path() -> Obj
+    @objc_class("NSMutableDictionary") fn dictionary() -> Obj
+    @objc("initWithSize:") fn sized(o:Obj,move sz:Pair) -> Obj
+    @objc("lockFocusFlipped:") fn lock(o:Obj,flipped:bool)
+    @objc("unlockFocus") fn unlock(o:Obj)
+    @objc("setImage:") fn assign(o:Obj,img:Obj)
+    @objc("displayIfNeeded") fn display(o:Obj)
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn rgb(o:Obj,r:f64,g:f64,b:f64,a:f64) -> Obj
+    @objc("set") fn set_color(o:Obj)
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(o:Obj,move rect:Box,x:f64,y:f64) -> Obj
+    @objc("fill") fn fill(o:Obj)
+    @objc("initWithStartingColor:endingColor:") fn colors(o:Obj,a:Obj,b:Obj) -> Obj
+    @objc("drawInBezierPath:angle:") fn fade(o:Obj,path:Obj,angle:f64)
+    @objc("bezierPath") fn line(o:Obj) -> Obj
+    @objc("moveToPoint:") fn start(o:Obj,move pt:Pair)
+    @objc("lineToPoint:") fn end_at(o:Obj,move pt:Pair)
+    @objc("setLineWidth:") fn width(o:Obj,w:f64)
+    @objc("setLineCapStyle:") fn cap(o:Obj,v:i64)
+    @objc("stroke") fn stroke(o:Obj)
+    @objc("systemFontOfSize:") fn regular(o:Obj,size:f64) -> Obj
+    @objc("boldSystemFontOfSize:") fn bold(o:Obj,size:f64) -> Obj
+    @objc("monospacedSystemFontOfSize:weight:") fn mono(o:Obj,size:f64,weight:f64) -> Obj
+    @objc("setObject:forKey:") fn put(o:Obj,val:Obj,key:Obj)
+    @objc("initWithBytes:length:encoding:") fn utf8(o:Obj,bytes:[u8],encoding:u64) -> Option<Obj>
+    @objc("sizeWithAttributes:") fn measure(o:Obj,attr:Obj) -> Pair
+    @objc("drawInRect:withAttributes:") fn paint(o:Obj,move rect:Box,attr:Obj)
+    @objc_class("NSApplication") fn application() -> Obj
+    @objc_class("NSAutoreleasePool") fn pool() -> Obj
+    @objc_class("NSWindow") fn window() -> Obj
+    @objc_class("NSImageView") fn view() -> Obj
+    @objc_class("NSString") fn string() -> Obj
+    @objc_class("NSDate") fn date() -> Obj
+    @objc("new") fn new_obj(o:Obj) -> Obj
+    @objc("alloc") fn alloc(o:Obj) -> Obj
+    @objc("release") fn release(o:Obj)
+    @objc("drain") fn drain(o:Obj)
+    @objc("sharedApplication") fn shared(o:Obj) -> Obj
+    @objc("setActivationPolicy:") fn policy(o:Obj,v:i64) -> bool
+    @objc("finishLaunching") fn launch(o:Obj)
+    @objc("initWithContentRect:styleMask:backing:defer:") fn init_window(o:Obj,move r:Box,style:u64,backing:u64,late:bool) -> Obj
+    @objc("setReleasedWhenClosed:") fn auto_release(o:Obj,v:bool)
+    @objc("setAcceptsMouseMovedEvents:") fn motion(o:Obj,v:bool)
+    @objc("setContentMinSize:") fn minimum(o:Obj,move size:Pair)
+    @objc("setContentView:") fn content(o:Obj,v:Obj)
+    @objc("setTitle:") fn title(o:Obj,v:Obj)
+    @objc("makeKeyAndOrderFront:") fn front(o:Obj,v:Obj)
+    @objc("activateIgnoringOtherApps:") fn activate(o:Obj,v:bool)
+    @objc("setImageScaling:") fn scaling(o:Obj,v:u64)
+    @objc("stringWithUTF8String:") fn literal(o:Obj,v:std.ffi.CStr) -> Obj
+    @objc("dateWithTimeIntervalSinceNow:") fn until(o:Obj,v:f64) -> Obj
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next(o:Obj,mask:u64,date:Obj,mode:Obj,take:bool) -> Option<Obj>
+    @objc("sendEvent:") fn send(o:Obj,e:Obj)
+    @objc("updateWindows") fn update(o:Obj)
+    @objc("type") fn kind(o:Obj) -> u64
+    @objc("locationInWindow") fn point(o:Obj) -> Pair
+    @objc("scrollingDeltaY") fn dy(o:Obj) -> f64
+    @objc("charactersIgnoringModifiers") fn chars(o:Obj) -> Option<Obj>
+    @objc("length") fn length(o:Obj) -> u64
+    @objc("characterAtIndex:") fn byte(o:Obj,i:u64) -> u16
+    @objc("modifierFlags") fn flags(o:Obj) -> u64
+    @objc("isVisible") fn visible(o:Obj) -> bool
+    @objc("isMiniaturized") fn minimized(o:Obj) -> bool
+    @objc("bounds") fn bounds(o:Obj) -> Box
+    @objc("close") fn close(o:Obj)
+}
+fn open_desktop() -> Desktop needs {Host,std.sys.Env} {
+    let pool=Host.new_obj(Host.pool())
+    let app=Host.shared(Host.application())
+    let _=Host.policy(app,0)
+    Host.launch(app)
+    // In paired trials the two Blood windows otherwise overlap exactly.
+    let x=if (std.sys.Env.var("TICKER_EVAL_OFFSET") ?? "")=="1" {324.0f64} else {24.0f64}
+    let win=Host.init_window(Host.alloc(Host.window()),Box{x:x,y:90.0,w:1040.0,h:680.0},15,2,false)
+    Host.auto_release(win,false)
+    Host.motion(win,true)
+    Host.minimum(win,Pair{x:680.0,y:445.0})
+    let view=Host.new_obj(Host.view())
+    Host.scaling(view,1)
+    Host.content(win,view)
+    Host.title(win,Host.literal(Host.string(),c"Ticker Scope"))
+    Host.front(win,app)
+    Host.activate(app,true)
+    Desktop{app:app,win:win,view:view,mode:Host.literal(Host.string(),c"kCFRunLoopDefaultMode"),pool:pool}
+}
+fn shutdown(d:Desktop) needs {Host} {
+    if Host.visible(d.win) {Host.close(d.win)}
+    Host.release(d.view)
+    Host.release(d.win)
+    Host.drain(d.pool)
+}
+fn poll(d:Desktop,wait:u64,mut s:State,now:u64) -> bool needs {Host} {
+    let pool=Host.new_obj(Host.pool())
+    defer Host.drain(pool)
+    let date=Host.until(Host.date(),wait.to_f64()/1000.0)
+    if Host.next(d.app,0xffffffffffffffff,date,d.mode,true) is .Some(e) {
+        let t=Host.kind(e)
+        if t==15 && Host.subtype(e)==77 {return true}
+        if t==1 || t==2 || t==5 || t==6 || t==22 {
+            let pt=Host.point(e)
+            let y=s.h.to_f64()-pt.y
+            if y>=0.0 && y<s.h.to_f64() || s.drag {
+                input(mut s,Event{kind:if t==1 {4u32} else if t==2 {5u32} else {3u32},a:(pt.x*16.0).to_i32(),b:(y*16.0).to_i32()},now)
+                if t==22 {
+                    let dy=Host.dy(e)
+                    if dy!=0.0 {input(mut s,Event{kind:6,a:0,b:if dy>0.0 {1} else {-1}},now)}
+                }
+            }
+        }
+        if t==10 {
+            if Host.chars(e) is .Some(chars) && Host.length(chars)>0 {
+                let k=Host.byte(chars,0).to_i32()
+                if (Host.flags(e)&1048576)!=0 {
+                    if k==113 || k==119 {return false}
+                } else {input(mut s,Event{kind:7,a:k,b:0},now)}
+            }
+        } else {Host.send(d.app,e)}
+        Host.update(d.app)
+        if !Host.visible(d.win) && !Host.minimized(d.win) {return false}
+        let b=Host.bounds(d.view)
+        if b.w.to_f32()!=s.w || b.h.to_f32()!=s.h {
+            input(mut s,Event{kind:2,a:(b.w*16.0).to_i32(),b:(b.h*16.0).to_i32()},now)
+        }
+    }
+    true
+}
+
+fn ink(c:u32,a:f32) -> Obj needs {Host} {
+    Host.rgb(Host.color(),((c>>16)&255).to_f64()/255.0,((c>>8)&255).to_f64()/255.0,(c&255).to_f64()/255.0,a.to_f64())
+}
+fn box(b:Bounds) -> Box {Box{x:b.x.to_f64(),y:b.y.to_f64(),w:b.w.to_f64(),h:b.h.to_f64()}}
+fn present(move p:Face,d:Desktop,mut cache:RenderCache) needs {Host} {
+    let pool=Host.new_obj(Host.pool())
+    defer Host.drain(pool)
+    let size=Host.bounds(d.view)
+    let density=Host.density(d.win)
+    if size.w<=0.0 || size.h<=0.0 {return}
+    // NSImageView owns the retained backing image. Rebuild it only on a
+    // size or Retina scale change, including moves between screens.
+    if size.w==cache.width && size.h==cache.height && density==cache.density && Host.current(d.view) is .Some(img) {
+        let dirty=damage(cache.last,p)
+        if dirty.regions.len()==0 {return}
+        Host.lock(img,true)
+        let path=Host.line(Host.path())
+        for r in dirty.regions {Host.append(path,box(r))}
+        Host.clip(path)
+        paint_frame(p,dirty,true)
+        Host.unlock(img)
+        let flipped=Host.flipped(d.view)
+        for r in dirty.regions {
+            let b=box(r)
+            if !flipped {b.y=size.h-b.y-b.h}
+            Host.invalidate(d.view,b)
+        }
+    } else {
+        let img=Host.sized(Host.alloc(Host.image()),Pair{x:size.w,y:size.h})
+        Host.lock(img,true)
+        paint_frame(p,Damage{},false)
+        Host.unlock(img)
+        Host.assign(d.view,img)
+        Host.release(img)
+        cache.width=size.w
+        cache.height=size.h
+        cache.density=density
+    }
+    Host.display(d.view)
+    cache.last=move p
+}
+
+fn paint_frame(p:Face,dirty:Damage,partial:bool) needs {Host} {
+    for t in p.quads {
+        if partial && !includes(dirty,t.area) {continue}
+        let r=t.radius.to_f64()
+        let path=Host.rounded(Host.path(),box(t.area),r,r)
+        let c=ink(t.color,t.alpha)
+        if t.gradient {
+            let g=Host.colors(Host.alloc(Host.gradient()),c,ink(t.end,1.0))
+            Host.fade(g,path,90.0)
+            Host.release(g)
+        } else {
+            Host.set_color(c)
+            Host.fill(path)
+        }
+    }
+    for l in p.lines {
+        if partial && !includes(dirty,stroke_rect(l)) {continue}
+        let path=Host.line(Host.path())
+        Host.set_color(ink(l.color,l.alpha))
+        Host.start(path,Pair{x:l.x.to_f64(),y:l.y.to_f64()})
+        Host.end_at(path,Pair{x:l.u.to_f64(),y:l.v.to_f64()})
+        Host.width(path,l.radius.to_f64()*2.0)
+        Host.cap(path,1)
+        Host.stroke(path)
+    }
+    let attrs=Host.new_obj(Host.dictionary())
+    defer Host.release(attrs)
+    let fk=Host.literal(Host.string(),c"NSFont")
+    let ck=Host.literal(Host.string(),c"NSColor")
+    for l in p.runs {
+        if partial && !includes(dirty,l.area) {continue}
+        let off=l.offset.to_u64()
+        if Host.utf8(Host.alloc(Host.string()),p.text.view_range(off,off+l.length.to_u64()),4) is .Some(text) {
+            let size=l.size.to_f64()
+            let font=if l.font==3 {Host.bold(Host.font(),size)} else if l.font==4 {Host.mono(Host.font(),size,0.0)} else {Host.regular(Host.font(),size)}
+            Host.put(attrs,font,fk)
+            Host.put(attrs,ink(l.color,1.0),ck)
+            let sz=Host.measure(text,attrs)
+            let b=box(l.area)
+            let shift=std.f64.max(0.0,b.w-sz.x)*l.align.to_f64()*0.5
+            Host.paint(text,Box{x:b.x+shift,y:b.y+(b.h-sz.y)*0.5,w:b.w,h:sz.y+1.0},attrs)
+            Host.release(text)
+        }
+    }
+}

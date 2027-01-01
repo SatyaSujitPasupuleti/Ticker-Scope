@@ -1,0 +1,13 @@
+Package {
+ name: "scope"
+ entry: "scope.main"
+ ffi:Ffi {symbols:["NSProcessInfo","processInfo","beginActivityWithOptions:reason:","endActivity:","NSEvent","subtype","otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:","postEvent:atStart:","image","backingScaleFactor","appendBezierPathWithRect:","addClip","setNeedsDisplayInRect:","isFlipped","NSApplication", "NSAutoreleasePool", "NSBezierPath", "NSColor", "NSDate", "NSFont", "NSGradient", "NSImage", "NSImageView", "NSMutableDictionary", "NSString", "NSWindow", "activateIgnoringOtherApps:", "alloc", "bezierPath", "bezierPathWithRoundedRect:xRadius:yRadius:", "boldSystemFontOfSize:", "bounds", "characterAtIndex:", "charactersIgnoringModifiers", "close", "colorWithSRGBRed:green:blue:alpha:", "dateWithTimeIntervalSinceNow:", "displayIfNeeded", "drain", "drawInBezierPath:angle:", "drawInRect:withAttributes:", "fill", "finishLaunching", "initWithBytes:length:encoding:", "initWithContentRect:styleMask:backing:defer:", "initWithSize:", "initWithStartingColor:endingColor:", "isMiniaturized", "isVisible", "length", "lineToPoint:", "locationInWindow", "lockFocusFlipped:", "makeKeyAndOrderFront:", "modifierFlags", "monospacedSystemFontOfSize:weight:", "moveToPoint:", "new", "nextEventMatchingMask:untilDate:inMode:dequeue:", "release", "scrollingDeltaY", "sendEvent:", "set", "setAcceptsMouseMovedEvents:", "setActivationPolicy:", "setContentMinSize:", "setContentView:", "setImage:", "setImageScaling:", "setLineCapStyle:", "setLineWidth:", "setObject:forKey:", "setReleasedWhenClosed:", "setTitle:", "sharedApplication", "sizeWithAttributes:", "stringWithUTF8String:", "stroke", "systemFontOfSize:", "type", "unlockFocus", "updateWindows"],macos:Link{frameworks:["AppKit"]}}
+ deps: [
+ Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+ ]
+ grants: [
+ Grant { via: ["http", "schedule"], caps: [.Clock] }
+ Grant { via: ["http", "tls"], caps: [.Fs] }
+ Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+ ]
+}

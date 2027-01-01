@@ -1,0 +1,92 @@
+namespace scope
+
+fn window(id:Desktop,jobs:std.sync.Channel<Job>,replies:std.sync.Channel<Batch>) needs {Host,std.sys.Clock,std.sys.Fs,std.sys.Env,std.sys.Stdio} {
+    let s=State{}
+    let mode=std.sys.Env.var("TICKER_EVAL") ?? ""
+    s.forced=if mode=="30" {30u64} else if mode=="60" {60u64} else {0u64}
+    s.log=s.forced!=0
+    restore(mut s)
+    let cache=RenderCache{}
+    loop {
+        let now=ms()
+        if replies.try_recv().ok() is .Some(batch) {
+            if s.log {
+                let _=std.sys.Stdio.write_out("${batch.ready_ms} ready\n") ?? ()
+                let _=std.sys.Stdio.write_out("$now transport ${batch.dials} ${batch.reuses}\n") ?? ()
+                for q in batch.quotes {
+                    let _=std.sys.Stdio.write_out("$now received ${q.sym} ${q.bars.len()}\n") ?? ()
+                }
+            }
+            apply(mut s,move batch,now)
+            if s.log && s.rows.len()>0 {
+                let _=std.sys.Stdio.write_out("$now chart ${s.rows[s.selected].bars.len()}\n") ?? ()
+            }
+        }
+        if !s.busy && now>=s.next && !refresh_due(s,now/1000) {
+            s.next=deadline(s,now)
+        }
+        if !s.busy && s.rows.len()>0 && (s.pending || now>=s.next) {
+            if s.log {let _=std.sys.Stdio.write_out("$now start\n") ?? ()}
+            s.next=now
+            let tails:Vec<Tail> = []
+            for row in s.rows {
+                tails.push(if s.pending {Tail{}} else {tail_for(row,now/1000)})
+            }
+            s.pending=false
+            s.busy=true
+            let job=Job{tails:move tails,symbols:symbols(s),selected:s.rows[s.selected].sym.clone(),range:s.range,serial:s.serial}
+            let _=jobs.try_send(move job)
+        }
+        if s.saving {
+            s.saving=false
+            s.save_error=false
+            if !s.log {std.sys.Fs.write_atomic(s.file,std.json.encode(symbols(s))) ?? {s.save_error=true}}
+        }
+        if s.dirty {
+            let frame=compose(s,now/1000)
+            present(move frame,id,mut cache)
+            s.dirty=false
+            if s.log {let _=std.sys.Stdio.write_out("${ms()} published\n") ?? ()}
+        }
+        // A single safety deadline beyond the transport retry budget catches
+        // an OS delivery failure. Normal completions wake the event wait.
+        let timeout=if s.busy {30000u64} else if s.rows.len()==0 {60000u64} else {max_n(1,sub(s.next,ms()))}
+        if !poll(id,timeout,mut s,now/1000) {return}
+    }
+}
+pub fn main() fails {std.sys.IoError} {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.HostLookup.Cached(120_000_000_000),http.Client.Reactor(http.ClientReactorConfig{max_idle_per_host:2,max_idle_total:2,idle_pool_timeout_ms:5000}),http.Client.Decompress(12582912),Host} {
+        let id=open_desktop()
+        defer shutdown(id)
+        let jobs:std.sync.Channel<Job> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move jobs)
+        let replies:std.sync.Channel<Batch> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move replies)
+        scope {
+            let wake=wake_target(id)
+            let task=fork {provide {Wake} {worker(jobs,replies,wake)}}
+            window(id,jobs,replies)
+            std.sync.Channel.close(jobs)
+            let _=task.join()
+        }
+    }
+}
+
+fn worker(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Batch>,wake:WakeTarget) needs { Wake,http.Client,http.ClientReactorCtrl, std.sys.Clock } {
+    loop {
+        let job = jobs.recv() ?? return
+        let activity=begin_refresh()
+        defer end_refresh(activity)
+        let answer = download(job)
+        answer.dials=http.ClientReactorCtrl.dials()
+        answer.reuses=http.ClientReactorCtrl.reuses()
+        // Publish before signaling. A completion queued during rendering is
+        // already visible when the main thread enters its event wait.
+        answer.ready_ms=ms()
+        let _ = replies.try_send(move answer)
+        notify_ui(wake)
+        // Do not let a socket idle across market refreshes. Publish first,
+        // so a TLS shutdown cannot delay the current chart.
+        http.ClientReactorCtrl.close_idle()
+    }
+}

@@ -1,0 +1,38 @@
+namespace scope
+
+fn ms() -> u64 needs {std.sys.Clock} {std.time.wall_ns().to_u64()/1_000_000}
+fn deadline(s:State,now:u64) -> u64 {
+    let t=now/1000
+    let due=(t/1800+1)*1800000
+    for q in s.rows {
+        let period=if s.forced!=0 {s.forced} else if q.fetched==0 {300u64} else {cadence(session(q,t))}
+        if period>0 {due=min_n(due,now+period*1000)}
+        for boundary in [q.pre,q.open,q.close,q.end] {
+            if boundary>t {due=min_n(due,boundary*1000)}
+        }
+    }
+    due
+}
+// Closed US markets need a calendar check, not another HTTP batch.
+fn refresh_due(s:State,now:u64) -> bool {
+    if s.pending || s.forced!=0 {return true}
+    for q in s.rows {
+        if !q.us || q.fetched==0 || session(q,now)!=0 || session(q,q.fetched)!=0 {return true}
+    }
+    false
+}
+fn apply(mut s:State,move b:Batch,now:u64) {
+    s.busy=false
+    if b.serial!=s.serial {return}
+    let i=0u64
+    for q in move b.quotes {
+        if i<s.rows.len() {
+            if q.partial {join_tail(s.rows[i],mut q)}
+            if q.stale {s.rows[i].stale=true} else {s.rows[i]=move q}
+        } else if q.stale {s.history.stale=true} else {s.history=move q}
+        i+=1
+    }
+    rebuild(mut s,now/1000)
+    s.next=deadline(s,s.next)
+    s.dirty=true
+}
