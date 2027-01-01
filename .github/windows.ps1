@@ -15,8 +15,8 @@ $env:TICKER_EVAL='30'
 $p=Start-Process .\TickerBlood.exe -PassThru -RedirectStandardOutput run.log -RedirectStandardError err.log
 Start-Sleep 12
 Get-Content run.log,err.log
-$w=[UI]::FindWindow($null,'Ticker Scope')
-if (!$w -or $p.HasExited) { throw "Missing window, exit $($p.ExitCode)" }
+$w=[UI]::FindWindow('Static','Ticker Scope')
+Write-Host $w; if ($w -eq [IntPtr]::Zero -or $p.HasExited) { throw "Missing window, exit $($p.ExitCode)" }
 [UI]::SetWindowPos($w,[IntPtr](-1),0,0,0,0,0x43)
 [UI]::PostMessage($w,15,0,0)
 Start-Sleep 2
@@ -37,3 +37,4 @@ foreach ($name in 'line','candles') {
   Start-Sleep 2
 }
 Stop-Process -Id $p.Id
+if ((Get-FileHash line.png).Hash -eq (Get-FileHash candles.png).Hash) { throw 'Chart did not change' }
