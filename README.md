@@ -2,6 +2,8 @@
 
 A lightweight desktop stock watchlist written in [Blood](https://github.com/anomalyco/blood). Follow a handful of symbols, check the market session and inspect a candle without opening a browser or signing up for an API key.
 
+![Ticker Scope on macOS showing AMD’s one-day line chart with premarket in amber and after-hours in blue](screenshots/line.png)
+
 ## Why use it?
 
 - **Keep a watchlist open all day.** The app averaged about 23 MiB of memory in our seven-symbol macOS tests. The network worker wakes the window when quotes arrive.
@@ -10,6 +12,12 @@ A lightweight desktop stock watchlist written in [Blood](https://github.com/anom
 - **Keep your list local.** The app saves your watchlist on your device. It sends requested symbols to Yahoo Finance for public chart data. No account or API key is required.
 
 The app targets 30-second updates during regular US trading and 60 seconds during extended hours. Yahoo may return delayed or cached prices. This experimental viewer is unsuitable for trade execution. Blood's HTTP library describes its TLS implementation as pre-alpha and unaudited. Use public data only.
+
+### Candlestick view
+
+Switch to **Candles** and select **1M** to compare daily price ranges. Hover over a candle to inspect its open, high, low and close.
+
+![Ticker Scope on macOS showing one month of AMD daily candlesticks alongside the watchlist and range gauges](screenshots/candles.png)
 
 ## Build and run
 
