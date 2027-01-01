@@ -19,15 +19,16 @@ fetch of the locked Blood packages and live quotes.
   session, the X11 and Cairo development libraries and a Blood-compatible
   compiler. On Debian-family systems the libraries are libx11-dev and
   libcairo2-dev. The executable is `dist/blood/TickerBlood`.
-- In Windows developer PowerShell with Blood and the Windows SDK on PATH,
+- In Windows developer PowerShell with Blood, MSVC (including editbin) and the Windows SDK on PATH,
   run `./blood/build.ps1`. The build links User32, GDI32 and GDI+ and
   writes `dist/blood/TickerBlood.exe`.
 - On macOS the package also builds directly from this directory using
   `blood pkg fetch`, `blood test --frozen` and
   `blood build --frozen -o TickerBlood`.
 
-The macOS build was tested on Apple Silicon. Windows x64 and Linux
-x64/arm64 have compiler checks only. Run `sh blood/check-targets.sh`
+The macOS build was tested on Apple Silicon. Windows x64 and Linux x64
+have runtime checks in the desktop validation workflow. Linux ARM64 has
+compiler checks only. Run `sh blood/check-targets.sh`
 to emit target IR for each port. This cannot verify linking, the window
 manager, fonts, input, native ABI compatibility or HTTPS on those systems.
 

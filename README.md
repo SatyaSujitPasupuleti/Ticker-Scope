@@ -2,6 +2,8 @@
 
 A lightweight desktop stock watchlist written in [Blood](https://github.com/anomalyco/blood). Follow a handful of symbols, check the market session and inspect a candle without opening a browser or signing up for an API key.
 
+[Download the latest release](https://github.com/SatyaSujitPasupuleti/Ticker-Scope/releases/latest) for macOS Apple Silicon, Windows x64 or Linux x64.
+
 ![Ticker Scope on macOS showing AMD’s one-day line chart with premarket in amber and after-hours in blue](screenshots/line.png)
 
 ## Why use it?
@@ -32,9 +34,9 @@ cd Ticker-Scope
 |---|---|---|---|
 | macOS on Apple Silicon | Full Xcode | `sh build.sh` | `dist/blood/Ticker Blood.app` |
 | Linux | X11 or XWayland, X11 and Cairo development libraries | `sh build.sh` | `dist/blood/TickerBlood` |
-| Windows | Developer PowerShell, Windows SDK | `./build.ps1` | `dist/blood/TickerBlood.exe` |
+| Windows | Visual Studio Developer PowerShell, MSVC tools and Windows SDK | `./build.ps1` | `dist/blood/TickerBlood.exe` |
 
-Only macOS has been tested at runtime. Linux x64/ARM64 and Windows x64 passed compiler checks through intermediate representation generation. Linking and runtime behavior remain unverified on those platforms.
+The macOS build runs on Apple Silicon. The Windows x64 and Linux x64 builds were tested in Windows Server 2025 and Ubuntu 24.04 virtual machines. Linux ARM64 has compiler checks only. [Compare the desktop screenshots](screenshots/README.md).
 
 Type a symbol and press Return to add it. Select a watchlist row to chart it. Hover over a point to see its values. See the [developer guide](blood/README.md) for controls, platform details, storage and tests.
 
