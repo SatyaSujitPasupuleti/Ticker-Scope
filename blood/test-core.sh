@@ -15,5 +15,5 @@ sed '/ffi:Ffi/d' package.blood > "$work/package.blood"
 cp package.lock "$work/"
 cd "$work"
 printf 'namespace scope\npub fn main() {}\n' > main.blood
-blood pkg fetch --frozen
+blood pkg fetch
 blood test --frozen

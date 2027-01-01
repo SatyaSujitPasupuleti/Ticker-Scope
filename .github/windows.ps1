@@ -4,7 +4,9 @@ using System;
 using System.Runtime.InteropServices;
 public class UI {
  [DllImport("user32.dll")] public static extern IntPtr FindWindow(string cls,string title);
- [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr w,IntPtr dc,uint flags);
+ [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr w);
+ [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr w,IntPtr dc);
+ [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr target,int x,int y,int width,int height,IntPtr source,int sx,int sy,int rop);
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w,uint msg,int wp,int lp);
 }
 '@
@@ -18,7 +20,9 @@ foreach ($name in 'line','candles') {
   $b=[Drawing.Bitmap]::new(1040,680)
   $g=[Drawing.Graphics]::FromImage($b)
   $dc=$g.GetHdc()
-  [UI]::PrintWindow($w,$dc,3)
+  $source=[UI]::GetDC($w)
+  if (![UI]::BitBlt($dc,0,0,1040,680,$source,0,0,0xcc0020)) { throw 'Capture failed' }
+  [UI]::ReleaseDC($w,$source)
   $g.ReleaseHdc($dc)
   $g.Dispose()
   $b.Save("$PWD\$name.png",[Drawing.Imaging.ImageFormat]::Png)

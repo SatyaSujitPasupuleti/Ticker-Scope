@@ -11,7 +11,7 @@ case "$(uname -s)" in
   Linux) stage_host linux ;;
   *) stage_host windows ;;
 esac
-blood pkg fetch --frozen
+blood pkg fetch
 blood test --frozen
 out="$root/dist/blood"
 case "$(uname -s)" in

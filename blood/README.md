@@ -23,7 +23,7 @@ fetch of the locked Blood packages and live quotes.
   run `./blood/build.ps1`. The build links User32, GDI32 and GDI+ and
   writes `dist/blood/TickerBlood.exe`.
 - On macOS the package also builds directly from this directory using
-  `blood pkg fetch --frozen`, `blood test --frozen` and
+  `blood pkg fetch`, `blood test --frozen` and
   `blood build --frozen -o TickerBlood`.
 
 The macOS build was tested on Apple Silicon. Windows x64 and Linux

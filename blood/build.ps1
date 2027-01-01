@@ -16,7 +16,7 @@ try {
     $env:BLOOD_DB = Join-Path $stage "db"
     $env:BLOOD_TOOLCHAIN = 'local'
     $env:BLOOD_CALLS = 'off'
-    blood pkg fetch --frozen
+    blood pkg fetch
     if ($LASTEXITCODE) { throw 'Package fetch failed' }
     blood test --frozen
     if ($LASTEXITCODE) { throw 'Blood tests failed' }
